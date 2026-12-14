@@ -2151,11 +2151,13 @@ static inline int8x16_t phase_deltas(uint8x16_t prev, uint8x16_t cur)
                            dark parts) an impulse may not reverse it and stays; judging the signs against the local
                            frequency instead gained nothing on the recordings. */
 
+#if !CVBS_NEON
 static inline int8_t impulse_e(int8_t a, int8_t b)
 {
     const int big = (a < 0 ? -a : a) >= CVBS_IMPULSE && (b < 0 ? -b : b) >= CVBS_IMPULSE;
     return ((a ^ b) < 0 && big) ? (int8_t)(((int)b - (int)a) >> 1) : 0;
 }
+#endif
 
 /* n a multiple of 16; `next`, when there is one, is the sample after the block */
 static void phase8_impulses(fm_cvbs_demod_t *d, const uint8_t *p, int n, const uint8_t *next, int16_t *out)
@@ -2264,6 +2266,33 @@ int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count
         count -= n;
     }
     for (; count > 0u; count--) d->ph_pend[d->ph_pend_n++] = *ph++;
+    return fields;
+}
+
+int fm_cvbs_process_fm_s8(fm_cvbs_demod_t *d, const int8_t *fm, uint32_t count)
+{
+    /* FM_S8 is already a phase difference. Scale directly to Q13 radians with
+     * 16 fractional bits in the multiplier. Even -128 fits the signed product. */
+    const int32_t scale = (int32_t)(3.141592653589793 * Q13_F * 65536.0 / 127.0 + 0.5);
+    const int32_t k = d->invert_fm ? -scale : scale;
+    int fields = 0;
+    while (count) {
+        /* Stage a short tail directly after the processed video. As with phase8,
+         * fm_cvbs_skip counts the pending samples and clears them on a gap. */
+        const uint32_t pending = (uint32_t)d->ph_pend_n;
+        const uint32_t room = CVBS_BLOCK - pending;
+        uint32_t take = count < room ? count : room;
+        if (pending + take >= 16u) take -= (pending + take) & 15u;
+        int16_t *out = d->vbuf + d->vb_len + pending;
+        for (uint32_t i = 0; i < take; i++)
+            out[i] = (int16_t)((fm[i] * k + 32768) >> 16);
+        const int n = (int)(pending + take);
+        if (n < 16) { d->ph_pend_n = n; break; }
+        d->ph_pend_n = 0;
+        fields += process_block(d, n);
+        fm += take;
+        count -= take;
+    }
     return fields;
 }
 

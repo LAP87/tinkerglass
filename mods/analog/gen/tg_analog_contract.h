@@ -2,6 +2,9 @@
 #ifndef TG_ANALOG_CONTRACT_H
 #define TG_ANALOG_CONTRACT_H
 
+#define TG_N3_VIEWER_PRODUCT "e3t_zv300"
+#define TG_N3_VIEWER_INCREMENTAL "29024"
+
 #define TG_RECORD_DCIM "/mnt/media_rw/sdcard0/DCIM"
 #define TG_RECORD_PREFIX "DJI_"
 #define TG_RECORD_SUFFIX ".MOV"

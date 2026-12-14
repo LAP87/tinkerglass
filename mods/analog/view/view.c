@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include "antenna.h"
 #include "fm_cvbs_demod.h"
+#include "fm_video.h"
 #include "settings.h"
 #include "load.h"
 #include "offset.h"
@@ -799,6 +800,8 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && (!strcmp(argv[1], "--fm-s8") || !strcmp(argv[1], "--fmrec")))
+        return fm_video_main(argc, argv);
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
     int fixed_flags = 0;

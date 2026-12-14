@@ -11,6 +11,10 @@ Status: **beta**, Goggles 3 with firmware 01.00.1600 (build 38460) only. On anyt
 nothing. Tested with one NTSC transmitter, on the bench and in flight. What was validated and what was not is in
 [docs/safety.md](../../docs/safety.md).
 
+This fork adds an [experimental Goggles N3 video replay path](poc/README.md) to
+`analog_view`. It can decode Raven recordings on a PC. Live reception and the
+Select Aircraft entry retain their existing Goggles 3 requirements.
+
 ## Using it
 
 1. Middle button > **Status** > **Switch** > **ANALOG**. The first time it searches all channels (about 13 s with the

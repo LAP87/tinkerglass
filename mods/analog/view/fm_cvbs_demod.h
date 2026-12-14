@@ -185,7 +185,7 @@ typedef struct {
     int      spk_have;
     int8_t   imp_e;             /* CVBS_CLICK_IMPULSES: the correction of the previous block's last phase */
     uint8_t  ph_pend[16];       /*   ... and samples waiting for a full group of 16 */
-    int      ph_pend_n;
+    int      ph_pend_n;         /* phase bytes in ph_pend, or FM_S8 samples staged at vbuf[vb_len] */
     int      dec;               /* sync path decimation factor (1, 2, 4 or 8) */
     int      dec_log2;
     int      min_hsync_d;       /* H-sync / V-sync minimum widths, in decimated samples */
@@ -244,6 +244,12 @@ int fm_cvbs_process_i16_strided(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t 
  * the discriminator reduces to a byte subtraction. Do not mix with the I/Q entry points
  * on one demodulator instance. */
 int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count);
+
+/* Recorded FM_S8 video as defined in LAP87/raven 150219d, device/rk_cvbs_stream.h.
+ * The input is headerless signed discriminator output (127 units per pi radians),
+ * already differentiated. Use one input format per decoder instance. Returns the
+ * number of completed fields. Short reads carry over to the next call. */
+int fm_cvbs_process_fm_s8(fm_cvbs_demod_t *d, const int8_t *fm, uint32_t count);
 
 /* `count` samples are missing from the stream at this point: the receiver paused, or the
  * reader fell behind and skipped ahead. The line and field timing runs on across the gap,

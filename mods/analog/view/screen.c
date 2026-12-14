@@ -71,6 +71,7 @@ static struct {
     int8_t plane;
     buf_t buf[BUFS], *last;             /* last: pushed, so on the panel or next */
     int width, h, v;                    /* h, v: the panel's timing, 0: not known */
+    int native_timing;                  /* full frames at the existing panel refresh */
     uint32_t mode;                      /* the panel's when we came, MODE_PANEL if it was ours */
     pthread_mutex_t mu;
     screen_stats_t st;
@@ -95,12 +96,14 @@ static int load(void) {
     L(on_frame_cycle, "duss_hal_display_register_frame_cycle_callback")
     L(push_frame, "duss_hal_display_push_frame")
     L(blending_set, "duss_hal_display_plane_blending_set")
-    L(wait_sync, "duss_hal_display_wait_sync_signal")
-    L(output, "duss_hal_display_output_ctrl")
-    L(timing_get, "duss_hal_display_timing_detail_get")
-    L(timing_set, "duss_hal_display_timing_detail_set")
-    L(mode_get, "duss_hal_display_timing_get")
-    L(mode_set, "duss_hal_display_timing_set")
+    if (!S.native_timing) {
+        L(wait_sync, "duss_hal_display_wait_sync_signal")
+        L(output, "duss_hal_display_output_ctrl")
+        L(timing_get, "duss_hal_display_timing_detail_get")
+        L(timing_set, "duss_hal_display_timing_detail_set")
+        L(mode_get, "duss_hal_display_timing_get")
+        L(mode_set, "duss_hal_display_timing_set")
+    }
 #undef L
     static hal_dev_t devs[3];
     devs[0] = (hal_dev_t){ "/dev/ion0", dlsym(h, "duss_hal_attach_ion_mem"), dlsym(h, "duss_hal_detach_ion_mem"), NULL };
@@ -114,11 +117,26 @@ static int load(void) {
 /* ---- the UI above us (core.display's lease, docs/mods.md) ---- */
 static char g_lease_path[256], g_ack_path[256];
 
+static int lease_confirmed(void) {
+    if (!S.native_timing) return access(g_ack_path, F_OK) == 0;
+    char ack[32];
+    FILE *f = fopen(g_ack_path, "r");
+    if (!f) return 0;
+    int ok = fgets(ack, sizeof ack, f) && !strcmp(ack, "alpha=255\n");
+    fclose(f);
+    return ok;
+}
+
 static int lease_take(void) {
     const char *root = getenv("TG_RUN_ROOT");
     if (!root || !*root) root = TG_PATH_RUN;
     snprintf(g_lease_path, sizeof g_lease_path, "%s/%s", root, TG_FILE_GUI_HIDE);
     snprintf(g_ack_path, sizeof g_ack_path, "%s/%s", root, TG_FILE_GUI_HIDDEN);
+    /* A stale acknowledgement is not proof of an active display session. */
+    if (S.native_timing) {
+        for (int i = 0; i < 10 && access(g_ack_path, F_OK) == 0; i++) usleep(20000);
+        if (access(g_ack_path, F_OK) == 0) return -1;
+    }
     for (int tries = 0; tries < 10; tries++) {
         int fd = open(g_lease_path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
         if (fd < 0) return -1;
@@ -127,12 +145,17 @@ static int lease_take(void) {
         if (fstat(fd, &a) || stat(g_lease_path, &b) || a.st_ino != b.st_ino || a.st_dev != b.st_dev) { close(fd); continue; }
         char line[64];
         memset(line, ' ', sizeof line);
-        /* the joystick pushed up is ours while the UI shows nothing that takes the buttons: the quick bar (quickkey.c) */
-        int n = snprintf(line, sizeof line, "%d alpha=255 keys=%d", (int)getpid(), TG_KEY_UP_CODE);
+        /* Only live reception claims joystick up for the channel bar (quickkey.c). */
+        int n = S.native_timing ? snprintf(line, sizeof line, "%d alpha=255", (int)getpid())
+                                : snprintf(line, sizeof line, "%d alpha=255 keys=%d", (int)getpid(), TG_KEY_UP_CODE);
         line[n] = ' '; line[sizeof line - 1] = '\n';
         if (ftruncate(fd, 0) < 0 || pwrite(fd, line, sizeof line, 0) < 0) { close(fd); return -1; }
         for (int i = 0; i < 50; i++) {
-            if (access(g_ack_path, F_OK) == 0) { S.lease = fd; quickkey_start(); return 0; }
+            if (lease_confirmed()) {
+                S.lease = fd;
+                if (!S.native_timing) quickkey_start();
+                return 0;
+            }
             usleep(20000);
         }
         unlink(g_lease_path); close(fd);
@@ -143,7 +166,7 @@ static int lease_take(void) {
 
 static void lease_give(void) {
     if (S.lease < 0) return;
-    quickkey_stop();
+    if (!S.native_timing) quickkey_stop();
     unlink(g_lease_path);
     close(S.lease);
     S.lease = -1;
@@ -172,7 +195,7 @@ static int make_buffers(int w, int h) {
     int r = H.device_open("/dev/ion0", &zero, &S.ion);
     if (!r) r = H.device_start(S.ion, &zero);
     if (r) { fprintf(stderr, "screen: ion: %d\n", r); return -1; }
-    const uint32_t stride = (uint32_t)(w + 255) & ~255u, size = (stride * (uint32_t)h * 3 / 2 + 4095) & ~4095u;
+    const uint32_t stride = (uint32_t)screen_stride(w), size = (stride * (uint32_t)h * 3 / 2 + 4095) & ~4095u;
     for (int i = 0; i < BUFS; i++) {
         uint8_t *f = calloc(1, FRM_SIZE);
         void *va = NULL;
@@ -238,21 +261,21 @@ static void timing_open(void) {
 int screen_timing(int *h, int *v) { *h = S.h; *v = S.v; return S.h ? 0 : -1; }
 
 int screen_stop(int h, int v) {
+    if (S.native_timing) return -1;
     H.wait_sync(S.disp);
     return H.output(S.disp, 0) || timing_set(h, v) ? -1 : 0;
 }
 
 int screen_start(void) {
+    if (S.native_timing) return -1;
     int r = -1;
     for (int i = 0; i < 5 && (r = H.output(S.disp, 1)) != 0; i++) usleep(2000);
     if (r) fprintf(stderr, "screen: the panel does not start again: %d\n", r);
     return r ? -1 : 0;
 }
 
-int screen_open(int w, int h, int (*wait)(void)) {
+static int open_plane(int w, int h, int (*wait)(void)) {
     S.width = w;
-    if (load() < 0 || make_buffers(w, h) < 0) return -1;
-    if (lease_take() < 0) { fprintf(stderr, "screen: no tinkerglass session, or another app has the screen\n"); return -1; }
     uint32_t zero = 0;
     int r = H.device_open("/dev/dji_display", &zero, &S.dev);
     if (!r) r = H.display_open(S.dev, &S.disp, 0);
@@ -271,8 +294,29 @@ int screen_open(int w, int h, int (*wait)(void)) {
     if ((r = H.blending_set(S.disp, S.plane, &b)) || (r = H.on_frame_cycle(S.disp, S.plane, on_pop, NULL))) {
         fprintf(stderr, "screen: plane setup: %d\n", r); return -1;
     }
-    timing_open();
+    if (!S.native_timing) timing_open();
     return 0;
+}
+
+int screen_open(int w, int h, int (*wait)(void)) {
+    S.native_timing = 0;
+    if (load() < 0 || make_buffers(w, h) < 0) return -1;
+    if (lease_take() < 0) { fprintf(stderr, "screen: no tinkerglass session, or another app has the screen\n"); return -1; }
+    return open_plane(w, h, wait);
+}
+
+int screen_open_native(int w, int h, int (*wait)(void)) {
+    if (w != PANEL_W || h != PANEL_H || !wait || S.lease >= 0 || S.disp || S.dev) return -1;
+    S.native_timing = 1;
+    S.h = S.v = 0;
+    /* Require core.display before allocating any full-panel video buffers. */
+    if (lease_take() < 0) {
+        fprintf(stderr, "screen: no tinkerglass session, or another app has the screen\n");
+        return -1;
+    }
+    if (load() == 0 && make_buffers(w, h) == 0 && open_plane(w, h, wait) == 0) return 0;
+    screen_close();
+    return -1;
 }
 
 screen_buf_t *screen_get(void) {
@@ -321,7 +365,7 @@ void screen_rows(screen_buf_t *b, int row0, int row1) {
     __asm__ volatile("dsb sy");
 }
 
-int screen_vsync(void) { return H.wait_sync(S.disp) ? -1 : 0; }
+int screen_vsync(void) { return S.native_timing || H.wait_sync(S.disp) ? -1 : 0; }
 
 void screen_stats(screen_stats_t *s) {
     pthread_mutex_lock(&S.mu);
@@ -331,7 +375,7 @@ void screen_stats(screen_stats_t *s) {
 
 void screen_close(void) {
     if (S.disp) {
-        if (S.h && mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
+        if (!S.native_timing && S.h && mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
         if (S.plane >= 0) H.release_plane(S.disp, S.plane);
         H.display_close(S.dev, &S.disp);
     }
