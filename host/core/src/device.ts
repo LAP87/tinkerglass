@@ -22,6 +22,8 @@ export interface Device {
   permissive?: boolean;
   /** Re-open after the goggles re-enumerated (stopping the UI can do that). */
   reconnect?(): Promise<void>;
+  /** Run a command as root in u:r:dji_services:s0 (N3 Enforcing install lane). */
+  privileged?(command: string): Promise<ShellResult>;
 }
 
 /** Single-quote a value for a POSIX shell. */

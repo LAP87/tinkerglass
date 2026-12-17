@@ -27,7 +27,8 @@
     "bins": {
       "pcdisplay_bridge": {
         "src": ["bridge/pcdisplay_bridge.c", "bridge/wire.c", "bridge/hwdec.c", "bridge/dispout.c",
-                "bridge/yuv2bgra.c", "bridge/headtrack.c", "bridge/gen/eyepiece-rpc.pb.c"],
+                "bridge/yuv2bgra.c", "bridge/headtrack.c", "bridge/gen/eyepiece-rpc.pb.c",
+                "../../device/runtime/common/tgc.c"],
         "include": ["bridge/gen"],
         "use": ["nanopb", "usbvideo"],
         "libs": ["dl", "m"]

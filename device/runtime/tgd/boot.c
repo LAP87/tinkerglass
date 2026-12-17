@@ -48,8 +48,12 @@
  * same millisecond), and every millisecond between the stock reader deleting
  * the trigger and `tgd boot` planting it again is a window in which an
  * interrupted boot (power-on from charger mode) loses it. */
-#define TG_BOOT_PAYLOAD                                                          \
+#define TG_BOOT_PAYLOAD_G3                                                       \
     "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC                            \
+    "; /system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY " 1; : "              \
+    TG_INIT_PAYLOAD_MARKER
+#define TG_BOOT_PAYLOAD_N3                                                       \
+    "/system/bin/setprop ctl.loadrc " TG_N3_BOOT_RC                              \
     "; /system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY " 1; : "              \
     TG_INIT_PAYLOAD_MARKER
 
@@ -60,7 +64,7 @@
 #define TAG_LINE "upgrade_tag:" TG_INIT_CACHE_TAG_KEY
 #define TAG_LINE_LEN (sizeof TAG_LINE - 1)
 
-const char *boot_payload(void) { return TG_BOOT_PAYLOAD; }
+const char *boot_payload(void) { return tgc_n3() ? TG_BOOT_PAYLOAD_N3 : TG_BOOT_PAYLOAD_G3; }
 
 /* ---- reading small files -------------------------------------------------- */
 
@@ -117,7 +121,7 @@ int boot_mode_skip(char *why, size_t n) {
 /* ---- the trigger files ---------------------------------------------------- */
 
 static int payload_ok(void) {
-    const char *s = TG_BOOT_PAYLOAD;
+    const char *s = boot_payload();
     size_t len = strlen(s);
     return len > 0 && len < TG_LIMIT_BOOT_BLOCK_MAX && strstr(s, TG_INIT_PAYLOAD_MARKER) &&
            !strchr(s, '\n') && !strchr(s, '\r');
@@ -185,7 +189,7 @@ static int foreign_pending(const char *tp, const char *bp) {
     struct stat st;
     if (lstat(bp, &st) < 0) return 0;
     if (!S_ISREG(st.st_mode)) return 1;
-    if (file_matches(bp, TG_BOOT_PAYLOAD, strlen(TG_BOOT_PAYLOAD))) return 0;
+    if (file_matches(bp, boot_payload(), strlen(boot_payload()))) return 0;
     char *tags = malloc(TAG_FILE_MAX);
     if (!tags) return 1;
     long v = read_all(tp, tags, TAG_FILE_MAX) == 0 ? tag_value(tags) : -2;
@@ -199,7 +203,7 @@ static int foreign_pending(const char *tp, const char *bp) {
     if (!strstr(blk, TG_INIT_PAYLOAD_MARKER)) return 0;
     /* ours from another version (the payload changed, e.g. the dropped sleep): it names our
      * rc or our property; replace it like any stale trigger of ours */
-    if (strstr(blk, TG_PATH_BOOT_RC) || strstr(blk, TG_INIT_BOOT_TRIGGER_PROPERTY)) return 0;
+    if (strstr(blk, tgc_boot_rc()) || strstr(blk, TG_INIT_BOOT_TRIGGER_PROPERTY)) return 0;
     return 1;
 }
 
@@ -208,9 +212,9 @@ int boot_trigger_present(void) {
     char bp[TGC_PATH_MAX], tp[TGC_PATH_MAX], *buf;
     block_path(bp, sizeof bp);
     tag_path(tp, sizeof tp);
-    if (!file_matches(bp, TG_BOOT_PAYLOAD, strlen(TG_BOOT_PAYLOAD))) return 0;
+    if (!file_matches(bp, boot_payload(), strlen(boot_payload()))) return 0;
     if (!(buf = malloc(TAG_FILE_MAX))) return 0;
-    int ok = read_all(tp, buf, TAG_FILE_MAX) == 0 && tag_value(buf) == (long)strlen(TG_BOOT_PAYLOAD);
+    int ok = read_all(tp, buf, TAG_FILE_MAX) == 0 && tag_value(buf) == (long)strlen(boot_payload());
     free(buf);
     return ok;
 }
@@ -258,7 +262,7 @@ int boot_trigger_plant(void) {
         tgc_log('E', "tgd", "boot payload is invalid (length, newline or marker)");
         return -1;
     }
-    const char *payload = TG_BOOT_PAYLOAD;
+    const char *payload = boot_payload();
     size_t plen = strlen(payload);
     char tp[TGC_PATH_MAX], bp[TGC_PATH_MAX], dir[TGC_PATH_MAX];
     tag_path(tp, sizeof tp);

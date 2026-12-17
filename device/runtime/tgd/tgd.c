@@ -52,8 +52,17 @@ int tgd_fail(const char *fmt, ...) {
 }
 
 int tgd_current_dir(char *out, int n) {
-    char cur[TGC_PATH_MAX], target[TGC_PATH_MAX];
+    char name[128];
     out[0] = 0;
+    if (tgc_n3()) {
+        int r = tgc_current_name(name, sizeof name);
+        if (r < 0) return r;
+        if (name[0] && name[0] != 'v') { errno = EINVAL; return -1; }
+        if (strlen(name) >= (size_t)n) { errno = ENAMETOOLONG; return -1; }
+        snprintf(out, (size_t)n, "%s", name);
+        return 0;
+    }
+    char cur[TGC_PATH_MAX], target[TGC_PATH_MAX];
     P(cur, TG_PATH_CURRENT);
     ssize_t r = readlink(cur, target, sizeof target);
     if (r < 0) return errno == ENOENT ? 0 : -1;
@@ -67,7 +76,14 @@ int tgd_current_dir(char *out, int n) {
 
 int tgd_load_current(idx_t *x, char *err, int errlen) {
     char p[TGC_PATH_MAX];
-    PJ(p, TG_PATH_CURRENT, TG_FILE_INDEX);
+    if (tgc_n3()) {
+        if (tgc_file_path(TG_FILE_INDEX, p, sizeof p) < 0) {
+            snprintf(err, (size_t)errlen, "no current version");
+            return -1;
+        }
+    } else {
+        PJ(p, TG_PATH_CURRENT, TG_FILE_INDEX);
+    }
     return idx_load(x, p, err, errlen);
 }
 
@@ -194,7 +210,7 @@ static int cmd_status(void) {
 
     /* other version dirs (a previous one waits for finalize/rollback) */
     printf(",\"other_versions\":[");
-    P(p, TG_PATH_VENDOR_ROOT);
+    P(p, tgc_n3() ? TG_N3_VENDOR_ROOT : TG_PATH_VENDOR_ROOT);
     DIR *d = opendir(p);
     int n = 0;
     if (d) {
@@ -208,7 +224,7 @@ static int cmd_status(void) {
     }
     printf("]");
 
-    P(p, TG_PATH_BOOT_RC);
+    P(p, tgc_boot_rc());
     printf(",\"boot_start_installed\":%s", tgc_exists(p) ? "true" : "false");
     /* null: not readable from this domain (the ADB shell under enforcing) */
     printf(",\"boot_trigger\":%s", !boot_trigger_readable() ? "null" : boot_trigger_present() ? "true" : "false");
@@ -359,8 +375,8 @@ int tgd_arm(int on, char *err, size_t n) {
     }
     if (tgd_is_ram()) { snprintf(err, n, "boot start needs a real install, not a RAM one"); return -1; }
     char rc[TGC_PATH_MAX];
-    P(rc, TG_PATH_BOOT_RC);
-    if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+    P(rc, tgc_boot_rc());
+    if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", tgc_boot_rc()); return -1; }
     char d[TGC_PATH_MAX];
     PJ(d, TG_PATH_STATE, TG_FILE_DISABLED);
     if (tgc_exists(d)) { snprintf(err, n, "the kill switch is on (tgd safe off first)"); return -1; }
@@ -479,6 +495,23 @@ static void usage(void) {
 /* Rollback and uninstall may need to remove the very binary running the command.
  * Leave it before changing the install, not by exempting our own PID from pruning. */
 static int leave_vendor_image(char **argv) {
+    if (tgc_n3()) {
+        char self[TGC_PATH_MAX], copy[TGC_PATH_MAX], base[64];
+        ssize_t sl = readlink("/proc/self/exe", self, sizeof self - 1);
+        if (sl <= 0) return -1;
+        self[sl] = 0;
+        const char *bn = strrchr(self, '/');
+        bn = bn ? bn + 1 : self;
+        if (!strncmp(bn, ".tg_tgd.", 8)) return 0;   /* already the temporary flat copy */
+        if (plat_remount(TG_PATH_VENDOR_MOUNT, 1) < 0) return -1;
+        snprintf(base, sizeof base, "%s/.tg_tgd.%d", TG_N3_FLAT_DIR, (int)getpid());
+        tgc_path(copy, sizeof copy, base);
+        unlink(copy);
+        if (tgc_copy_file("/proc/self/exe", copy, 0755) < 0) return -1;
+        execv(copy, argv);
+        unlink(copy);
+        return -1;
+    }
     char exe[TGC_PATH_MAX], root[TGC_PATH_MAX], data[TGC_PATH_MAX], run[TGC_PATH_MAX], copy[TGC_PATH_MAX];
     ssize_t len = readlink("/proc/self/exe", exe, sizeof exe);
     if (len < 0 || (size_t)len == sizeof exe) return -1;
@@ -506,6 +539,9 @@ static int leave_vendor_image(char **argv) {
 int main(int argc, char **argv) {
     /* Same modes whoever starts us: the ADB shell has umask 000, init 077. */
     umask(022);
+    /* N3: keep the flat stage/temporary tgd link while running; unlinking it leaves an
+     * orphan inode on /vendor and makes the read-only remount fail with EBUSY. The host
+     * removes /vendor/tg_stage_tgd after commit; flat_remove_all() cleans .tg_tgd.*. */
     if (argc < 2) { usage(); return 2; }
     const char *c = argv[1];
     int has = 0;

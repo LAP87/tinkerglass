@@ -23,6 +23,23 @@ char *tgc_path(char *out, size_t n, const char *abs);
 /* tgc_path of "<dir>/<name>" */
 char *tgc_join(char *out, size_t n, const char *dir, const char *name);
 
+/* N3 Enforcing layout (contract n3): version trees under /data, flat vendor payloads.
+ * tgc_n3() is true when TG_N3=1 or when the N3 current pointer file exists. */
+int tgc_n3(void);
+const char *tgc_boot_rc(void);   /* logical boot rc path (G3 or N3) */
+/* Current version dir name (no path), "" if none; 0 ok, -1 unreadable. */
+int tgc_current_name(char *out, size_t n);
+/* Resolved directory holding the current version tree; "" if none; 0 ok, -1 error. */
+int tgc_current_tree(char *out, size_t n);
+/* Logical payload path: data/asset files inside the current version tree. */
+int tgc_file_path(const char *rel, char *out, size_t n);
+/* Path to execute/load `rel`: on N3 shared objects and bin payloads are the flat
+ * /vendor/tgv_<version>_<rel> mirrors; everything else is tgc_file_path. */
+int tgc_exec_path(const char *rel, char *out, size_t n);
+int tgc_is_exec_rel(const char *rel);
+/* Flat vendor slot path for a version dir name and relpath (N3). */
+int tgc_flat_slot(const char *name, const char *rel, char *out, size_t n);
+
 int tgc_exists(const char *path);          /* real path */
 int tgc_is_dir(const char *path);
 long tgc_read(const char *path, char *buf, size_t n);   /* NUL-terminated; -1 on error */

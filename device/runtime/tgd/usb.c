@@ -51,6 +51,7 @@ static const char *const EPS[] = {
 static void setting_path(char *p, size_t n) { tgc_join(p, n, TG_PATH_STATE, TG_FILE_USB_MODE); }
 
 int usb_mode_enabled(void) {
+    if (tgc_n3()) return 0;   /* the N3 Enforcing layout keeps DJI's USB composition */
     char p[TGC_PATH_MAX], v[16] = "";
     setting_path(p, sizeof p);
     if (tgc_read(p, v, sizeof v) < 0) return 1;
@@ -114,7 +115,7 @@ static int ensure_rc(void) {
     int s = rc_state();
     if (s) return s;
     tgc_log('I', "usb", "boot.rc is not loaded (no boot start): asking init to parse it");
-    if (plat_prop_set("ctl.loadrc", TG_PATH_BOOT_RC) < 0) {
+    if (plat_prop_set("ctl.loadrc", tgc_boot_rc()) < 0) {
         tgc_log('W', "usb", "cannot ask init to load boot.rc");
         return 0;
     }
@@ -199,6 +200,7 @@ static int cmd_usb_enter(void) {
 /* tgd usb switch: enter the mode now, in a host session. Has init start the switch as a service
  * (never in this process or a child: see cmd_usb_enter) and answers first. */
 static int cmd_usb_switch(void) {
+    if (tgc_n3()) return tgd_fail("the USB mode is not supported on the N3 Enforcing layout");
     if (!usb_mode_enabled()) return tgd_fail("the USB mode is off (tgd usb on)");
     if (usb_mode_active()) {
         printf("{\"ok\":true,\"switching\":false,\"active\":true}\n");
@@ -222,6 +224,8 @@ static int cmd_usb_switch(void) {
 /* tgd usb [on|off|switch]: the setting takes effect at the next boot start */
 int cmd_usb(const char *arg) {
     char p[TGC_PATH_MAX];
+    if (tgc_n3() && arg && (!strcmp(arg, "on") || !strcmp(arg, "switch") || !strcmp(arg, "enter")))
+        return tgd_fail("the USB mode is not supported on the N3 Enforcing layout");
     if (arg && !strcmp(arg, "switch")) return cmd_usb_switch();
     if (arg && !strcmp(arg, "enter")) return cmd_usb_enter();
     setting_path(p, sizeof p);

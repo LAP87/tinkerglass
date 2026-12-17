@@ -247,7 +247,7 @@ static void storage_text(char *out, size_t n) {
 
 static void load_apps(void) {
     char p[TGC_PATH_MAX];
-    tgc_join(p, sizeof p, TG_PATH_CURRENT, TG_FILE_MENU);
+    if (tgc_file_path(TG_FILE_MENU, p, sizeof p) < 0) p[0] = 0;
     static char buf[TG_LIMIT_MENU_ENTRIES * 1024];   /* core.menu reads lines of up to 1024 bytes */
     if (tgc_read(p, buf, sizeof buf) < 0) return;
     char *save = NULL;
@@ -343,7 +343,7 @@ static modset_t *mod_slot(modset_t *m) {
 
 static int load_schema(void) {
     char p[TGC_PATH_MAX];
-    tgc_join(p, sizeof p, TG_PATH_CURRENT, TG_FILE_SETTINGS);
+    if (tgc_file_path(TG_FILE_SETTINGS, p, sizeof p) < 0) p[0] = 0;
     static char buf[65536];
     if (tgc_read(p, buf, sizeof buf) < 0) return -1;
     char *save = NULL;

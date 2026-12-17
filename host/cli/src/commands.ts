@@ -23,7 +23,7 @@ import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
-import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
+import { requireAccess, requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
@@ -68,7 +68,7 @@ const progress = (a: Args, out: Out) =>
 /** Read once when the connection opened (connectDevice). */
 const deviceFirmware = (dev: Device): FirmwareInfo => (dev as AdbDevice).firmware;
 
-async function loadBundle(a: Args, out: Out, includeLocalMods: boolean, namedLocalMods: boolean): Promise<Bundle> {
+async function loadBundle(a: Args, out: Out, includeLocalMods: boolean, namedLocalMods: boolean, target: "g3" | "n3" = "g3"): Promise<Bundle> {
   const file = flagStr(a, "bundle");
   if (file) return readBundle(new Uint8Array(readFileSync(file)), "local");
   // every built file only with --verbose; otherwise what changed in the tree and a summary
@@ -76,6 +76,7 @@ async function loadBundle(a: Args, out: Out, includeLocalMods: boolean, namedLoc
   const r = await build(ROOT, {
     coreOnly: !includeLocalMods,
     experimental: a.flags.has("experimental") || namedLocalMods,
+    target,
     log: a.json ? undefined : (s) => { if (verbose || s.startsWith("updated ")) out(s); },
   });
   for (const w of r.warnings) out(`warning: ${w}`);
@@ -390,9 +391,10 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const pr = flagStr(a, "pr");
   if (pr !== undefined) return withPrBundle(a, out, pr, () => installCmd(a, out, target));
   const dev = await connectDevice(serial(a));
-  const bundle = await loadBundle(a, out, hasLocalMods, localNames.length > 0);
   const fw = deviceFirmware(dev);
-  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
+  if (target === "ram" && fw.enforcing) throw new Error(`a RAM try is not supported on firmware ${fw.version ?? "unknown"} (SELinux stays enforcing); install permanently`);
+  const bundle = await loadBundle(a, out, hasLocalMods, localNames.length > 0, fw.enforcing ? "n3" : "g3");
+  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.enforcing ? " (Enforcing install mode)" : `; only ${fw.latest} is supported`}`);
   const installedSnapshot = await readInstalledMods(dev);
   if (target === "vendor" && installedSnapshot?.ram)
     throw new Error("end the temporary install before installing persistently; the underlying install must be previewed");
@@ -463,7 +465,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const installed = (cur?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
   const mods = listed ?? (pushed.length ? [...new Set([...installed, ...pushed])]
     : hasLocalMods ? bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id)
-    : installed.length ? installed : defaultSelection(bundle));
+    : installed.length ? installed : defaultSelection(bundle, fw.version, fw.platform));
   if (a.flags.has("boot-start") && !fw.bootStart)
     throw new Error(`boot start is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
   // reinstalling keeps a boot start the user armed; it is never turned on implicitly
@@ -477,7 +479,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
       if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
         throw new Error("installed set changed before installation");
     },
-    usbSwitch: target === "vendor"
+    usbSwitch: target === "vendor" && fw.usbMode
       ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
   });
   out(res.ok
@@ -502,7 +504,7 @@ register(`${DEV}push`, {
       throw new Error("--undo cannot be combined with --preview or --confirm");
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));
-    requirePermissive(dev);   // unmounts the temporary install
+    requireAccess(dev, "ram");   // unmounts the temporary install
     const r = await tgdOk(dev, "leave-ram");
     out(r.ram ? "temporary install ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
       : "no temporary install was running", r);
@@ -559,7 +561,7 @@ register("rollback", {
   usage: "tg rollback",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    requirePermissive(dev);   // remounts /vendor
+    requireAccess(dev, "rollback");
     const r = await tgdOk(dev, "rollback");
     out(`rolled back to ${r.current}; removed ${r.removed}; running mods are unchanged`, r);
     return 0;
@@ -573,6 +575,8 @@ register(`${DEV}usb`, {
     const arg = a.pos[0];
     if (arg && !["on", "off", "switch"].includes(arg)) throw new Error("usage: tg dev usb [on|off|switch]");
     const dev = await connectDevice(serial(a));
+    if (deviceFirmware(dev).usbMode === false && (arg === "on" || arg === "switch"))
+      throw new Error(`the tinkerglass USB mode is not supported on firmware ${deviceFirmware(dev).version ?? "unknown"} (SELinux stays enforcing)`);
     if (arg === "switch") {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
       const d = await enterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
@@ -593,6 +597,9 @@ register("boot", {
     const mode = a.pos[0] as BootMode;
     if (!BOOT_MODES.includes(mode)) throw new Error(`usage: tg boot ${BOOT_MODES.join("|")}`);
     const dev = await connectDevice(serial(a));
+    const fw = deviceFirmware(dev);
+    if ((mode === "on" || mode === "off") && !fw.bootStart)
+      throw new Error(`boot start is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
     const s = await status(dev).catch(() => null);
     if (mode === "on" && s?.ram) throw new Error("a temporary install is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
     const r = await setBootMode(dev, mode);
@@ -766,7 +773,7 @@ register("doctor", {
     if (dev) {
       const fw = deviceFirmware(dev);
       add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.status}; latest ${fw.latest})`);
-      add("selinux", dev.permissive, dev.permissive ? "permissive" : stayedEnforcing(fw));
+      add("selinux", dev.permissive || fw.enforcing, dev.permissive ? "permissive" : fw.enforcing ? `enforcing (${fw.usbMode ? "Enforcing install mode" : "Enforcing install mode; USB mode off"})` : stayedEnforcing(fw));
       const ro = (await dev.sh("grep ' /vendor ' /proc/mounts")).out;
       add("/vendor read-only", /\sro[,\s]/.test(ro), ro.trim().split(" ").slice(3, 4).join("") || "?");
       const df = (await dev.sh("df /vendor /data 2>/dev/null | tail -n 2")).out.trim().replace(/\s+/g, " ");

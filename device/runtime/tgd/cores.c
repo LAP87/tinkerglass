@@ -42,8 +42,12 @@ static void core_setup(tgd_core *c, const char *name, const char *file, int imu_
     c->enabled = idx_find(x, file) != NULL;
     c->imu_stopper = imu_stopper;
     /* from the resolved version dir, like LD_PRELOAD: an install during the session doesn't
-     * change what a restart runs */
-    snprintf(c->path, sizeof c->path, "%s/%s", version_dir, file);
+     * change what a restart runs. On the N3 flat layout the executable is the /vendor mirror. */
+    if (tgc_n3()) {
+        if (tgc_exec_path(file, c->path, sizeof c->path) < 0) c->path[0] = 0;
+    } else {
+        snprintf(c->path, sizeof c->path, "%s/%s", version_dir, file);
+    }
     if (pass_dir) snprintf(c->arg, sizeof c->arg, "%s", version_dir);
     const char *base = strrchr(file, '/');
     snprintf(c->argv0, sizeof c->argv0, "%s", base ? base + 1 : file);

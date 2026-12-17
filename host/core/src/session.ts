@@ -11,7 +11,7 @@
 // waits for tgd's healthy=1.
 import { TGD, device } from "./contract.ts";
 import { retrying, sleep, type Device } from "./device.ts";
-import { isHealthy, type TgdStatus } from "./tgd.ts";
+import { isHealthy, log as tgdLog, status as tgdStatus, type TgdStatus } from "./tgd.ts";
 
 /** "a=1 b=2" → { a: 1, b: 2 } (numbers only; anything else is left out) */
 export function kv(line: string | null | undefined): Record<string, number> {
@@ -96,6 +96,12 @@ export function sessionPhase(s: TgdStatus | null): SessionPhase {
 /** One round trip: status, the device clock and (while the UI is not up yet) the log's tail. */
 interface Polled { status: TgdStatus | null; now: number; log: string }
 async function poll(dev: Device, withLog: boolean): Promise<Polled> {
+  if (dev.firmware?.enforcing) {
+    const now = Number((await dev.sh("date +%s")).out.trim()) * 1000;
+    const status = await tgdStatus(dev);
+    if (!status) throw new Error("tgd status: not installed");
+    return { status, now, log: withLog ? await tgdLog(dev, 12) : "" };
+  }
   const r = await dev.sh(`echo TG_NOW=$(date +%s); ${TGD} status 2>&1${withLog ? `; ${TGD} log -n 12 2>&1` : ""}`);
   const now = Number(/TG_NOW=(\d+)/.exec(r.out)?.[1] ?? 0) * 1000;
   let status: TgdStatus | null = null, log = "";

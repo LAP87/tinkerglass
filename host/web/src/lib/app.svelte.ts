@@ -153,6 +153,7 @@ class App {
   /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
    *  need the tinkerglass mode, which only a power-on start enters by itself. */
   get usbStock(): boolean {
+    if (this.fw && !this.fw.usbMode) return false;
     const u = this.status?.usb;
     return !!u && u.enabled && !u.active && !u.restart && !this.link && !this.status?.ram && !!this.status?.installed;
   }
@@ -749,6 +750,7 @@ class App {
     const update = !!this.status?.installed && !opts.ram;
     return this.guard(opts.ram ? "Trying" : opts.downgrade ? "Downgrading" : update ? "Updating" : "Installing", () => this.withAdb(async () => {
       const fw = this.fw ?? firmwareInfo(null);
+      if (opts.ram && fw.enforcing) throw new Error(`a RAM try is not supported on firmware ${fw.version ?? "unknown"} (SELinux stays enforcing); install permanently`);
       if (fw.status !== "supported" && !this.fwAccepted && !(await this.askFirmware(fw, "install"))) return;
       let snapshot = await readInstalledMods(this.dev!);
       const confirmed = opts.marketplace;
@@ -811,7 +813,7 @@ class App {
             p.upload.done = d;
             p.upload.total = t;
           },
-          usbSwitch: !opts.ram ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
+          usbSwitch: !opts.ram && fw.usbMode ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
           bootStartWanted: () => !this.bootOffRequested,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           session: s.session,

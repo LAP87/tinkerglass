@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,118 @@ char *tgc_join(char *out, size_t n, const char *dir, const char *name) {
     char tmp[TGC_PATH_MAX];
     snprintf(tmp, sizeof tmp, "%s/%s", dir, name);
     return tgc_path(out, n, tmp);
+}
+
+int tgc_n3(void) {
+    const char *e = getenv("TG_N3");
+    if (e) return e[0] == '1' && e[1] == 0;
+    char p[TGC_PATH_MAX];
+    tgc_path(p, sizeof p, TG_N3_CURRENT);
+    struct stat st;
+    return lstat(p, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+const char *tgc_boot_rc(void) { return tgc_n3() ? TG_N3_BOOT_RC : TG_PATH_BOOT_RC; }
+
+int tgc_is_exec_rel(const char *rel) {
+    if (!rel) return 0;
+    size_t l = strlen(rel);
+    if (l >= 3 && !strcmp(rel + l - 3, ".so")) return 1;
+    if (!strncmp(rel, "bin/", 4)) return 1;
+    if (strstr(rel, "/bin/")) return 1;
+    return 0;
+}
+
+int tgc_current_name(char *out, size_t n) {
+    if (!out || n < 1) return -1;
+    out[0] = 0;
+    if (tgc_n3()) {
+        char p[TGC_PATH_MAX], buf[128];
+        tgc_path(p, sizeof p, TG_N3_CURRENT);
+        long r = tgc_read(p, buf, sizeof buf);
+        if (r < 0) return errno == ENOENT ? 0 : -1;
+        char *s = buf;
+        while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+        size_t l = strlen(s);
+        while (l && (s[l - 1] == ' ' || s[l - 1] == '\t' || s[l - 1] == '\n' || s[l - 1] == '\r')) s[--l] = 0;
+        if (!l) return 0;
+        if (!tgc_valid_token(s, n - 1)) { errno = EINVAL; return -1; }
+        snprintf(out, n, "%s", s);
+        return 0;
+    }
+    char p[TGC_PATH_MAX], target[TGC_PATH_MAX];
+    tgc_path(p, sizeof p, TG_PATH_CURRENT);
+    ssize_t r = readlink(p, target, sizeof target - 1);
+    if (r < 0) return errno == ENOENT ? 0 : -1;
+    target[r] = 0;
+    const char *base = strrchr(target, '/');
+    base = base ? base + 1 : target;
+    if (!tgc_valid_token(base, n - 1)) { errno = EINVAL; return -1; }
+    snprintf(out, n, "%s", base);
+    return 0;
+}
+
+int tgc_current_tree(char *out, size_t n) {
+    if (!out || n < 1) return -1;
+    out[0] = 0;
+    if (tgc_n3()) {
+        char name[128], abs[TGC_PATH_MAX];
+        int r = tgc_current_name(name, sizeof name);
+        if (r < 0) return r;
+        if (!name[0]) return 0;
+        snprintf(abs, sizeof abs, "%s/%s", TG_N3_VENDOR_ROOT, name);
+        tgc_path(out, n, abs);
+        return 0;
+    }
+    char p[TGC_PATH_MAX], real[PATH_MAX];
+    tgc_path(p, sizeof p, TG_PATH_CURRENT);
+    if (realpath(p, real)) { snprintf(out, n, "%s", real); return 0; }
+    struct stat st;
+    if (lstat(p, &st) < 0) return errno == ENOENT ? 0 : -1;
+    snprintf(out, n, "%s", p);
+    return 0;
+}
+
+int tgc_file_path(const char *rel, char *out, size_t n) {
+    if (!rel || !out || n < 1) return -1;
+    if (!tgc_n3()) {
+        char abs[TGC_PATH_MAX];
+        snprintf(abs, sizeof abs, "%s/%s", TG_PATH_CURRENT, rel);
+        tgc_path(out, n, abs);
+        return 0;
+    }
+    char root[TGC_PATH_MAX];
+    if (tgc_current_tree(root, sizeof root) < 0 || !root[0]) { out[0] = 0; errno = ENOENT; return -1; }
+    snprintf(out, n, "%s/%s", root, rel);
+    return 0;
+}
+
+int tgc_flat_slot(const char *name, const char *rel, char *out, size_t n) {
+    char san[256];
+    size_t k = 0;
+    for (const char *p = rel; *p && k + 1 < sizeof san; p++) {
+        char c = *p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '.' || c == '_' || c == '-') san[k++] = c;
+        else if (c == '/') san[k++] = '~';
+        else san[k++] = '_';
+    }
+    san[k] = 0;
+    char abs[TGC_PATH_MAX];
+    snprintf(abs, sizeof abs, "%s/%s%s_%s", TG_N3_FLAT_DIR, TG_N3_FLAT_PREFIX, name, san);
+    if (strlen(abs) >= sizeof abs - 1) { errno = ENAMETOOLONG; return -1; }
+    tgc_path(out, n, abs);
+    return 0;
+}
+
+int tgc_exec_path(const char *rel, char *out, size_t n) {
+    if (tgc_n3() && tgc_is_exec_rel(rel)) {
+        char name[128];
+        if (tgc_current_name(name, sizeof name) < 0) return -1;
+        if (!name[0]) { errno = ENOENT; return -1; }
+        return tgc_flat_slot(name, rel, out, n);
+    }
+    return tgc_file_path(rel, out, n);
 }
 
 /* ---- files ---------------------------------------------------------------- */
@@ -434,9 +547,8 @@ int tgc_valid_relpath(const char *p) {
 /* ---- mod settings ------------------------------------------------------------------------- */
 
 static int cfg_schema(char *buf, size_t n) {
-    char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
-    snprintf(abs, sizeof abs, "%s/%s", TG_PATH_CURRENT, TG_FILE_SETTINGS);
-    tgc_path(p, sizeof p, abs);
+    char p[TGC_PATH_MAX];
+    if (tgc_file_path(TG_FILE_SETTINGS, p, sizeof p) < 0) return -1;
     return tgc_read(p, buf, n) < 0 ? -1 : 0;
 }
 

@@ -1,0 +1,28 @@
+# tinkerglass boot start for Goggles N3 (fw 01.00.0900, SELinux enforcing).
+# Version trees live under /data/tinkerglass/versions; flat /vendor/tg_bootstrap.so is
+# preloaded into the stock dji_services_exec binary /system/bin/dji_glasses (init's
+# existing transition puts it in u:r:dji_services:s0), and its constructor execs the
+# current flat /vendor/tgv_<version>_bin~tgd. No directory or relabel in /vendor.
+on property:dji.tinkerglass.boot=1
+    start tinkerglass_boot
+
+on property:dji.tinkerglass.ping=1
+    setprop dji.tinkerglass.pong 1
+
+service tinkerglass_boot /system/bin/dji_glasses
+    user root
+    group root system input
+    disabled
+    oneshot
+    setenv LD_PRELOAD /vendor/tg_bootstrap.so
+    setenv TG_TGD_ARG boot
+    setenv TG_N3 1
+
+service tinkerglass /system/bin/dji_glasses
+    user root
+    group root system input
+    disabled
+    oneshot
+    setenv LD_PRELOAD /vendor/tg_bootstrap.so
+    setenv TG_TGD_ARG start
+    setenv TG_N3 1

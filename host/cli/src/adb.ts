@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { FirmwareInfo } from "../../core/src/contract.ts";
 import { parseRc, shq, sleep, wrapRc, type Device, type ShellResult } from "../../core/src/device.ts";
 import { connected, stayedEnforcing } from "../../core/src/selinux.ts";
+import { runN3ServiceCommand } from "../../core/src/usb.ts";
 
 const ADB = process.env.ADB ?? "adb";
 
@@ -78,6 +79,34 @@ export class AdbDevice implements Device {
   async reconnect(): Promise<void> {
     await adb([...this.sel, "wait-for-device"], { timeoutMs: 20_000 });
     await sleep(500);
+  }
+
+  private svcSeq = 0;
+  /** Run one shell command as uid 0 in u:r:dji_services:s0 via the N3 fw0900 blackbox lane:
+   * write a tiny script in /data/tinkerglass/run (su), run it through the service lane, read
+   * its captured stdout/stderr back over ADB. Never touches USB configuration. */
+  async privileged(command: string): Promise<ShellResult> {
+    const dir = "/data/dji";
+    await this.sh(`mkdir -p ${shq(dir)}`);
+    const id = `${process.pid}-${++this.svcSeq}`;
+    const script = `${dir}/.svc-${id}.sh`;
+    const out = `${dir}/.svc-${id}.out`;
+    const body = `#!/system/bin/sh\nexport TG_N3=1\n{ ${command}\n} > ${shq(out)} 2>&1\necho "__tg_rc=$?" >> ${shq(out)}\n`;
+    await this.push(script, new TextEncoder().encode(body), 0o755);
+    try {
+      const usbMod = (await import("usb")) as unknown as { WebUSB: new (o: { allowAllDevices: boolean }) => USB };
+      const usb = new usbMod.WebUSB({ allowAllDevices: true });
+      const r = await runN3ServiceCommand(usb, { command: `sh ${shq(script)}`, serial: this.serial, timeoutMs: 60000 });
+      if (r.error) throw new Error(`N3 service lane: ${r.error}`);
+      const cat = await this.sh(`cat ${shq(out)} 2>/dev/null || true`);
+      const text = cat.out;
+      const m = /__tg_rc=(\d+)\s*$/.exec(text);
+      const code = m ? Number(m[1]) : -1;
+      const stdout = m ? text.slice(0, m.index) : text;
+      return { out: stdout, code };
+    } finally {
+      await this.sh(`rm -f ${shq(script)} ${shq(out)}`).catch(() => {});
+    }
   }
 }
 

@@ -47,6 +47,7 @@
 #include <unistd.h>
 
 #include "tg.h"
+#include "tgc.h"
 #include "tg_request.h"
 
 TG_MOD("core.menu");
@@ -161,8 +162,10 @@ static int add_menu_line(char *line) {
     s->priority = atoi(field[1]);
     snprintf(s->label, sizeof s->label, "%s", field[2]);
     snprintf(s->subtitle, sizeof s->subtitle, "%s", field[3]);
-    if (field[4][0]) snprintf(s->icon, sizeof s->icon, "%s/%s", TG_PATH_CURRENT, field[4]);
-    snprintf(s->run, sizeof s->run, "%s/%s", TG_PATH_CURRENT, field[5]);
+    if (field[4][0]) {
+        if (tgc_file_path(field[4], s->icon, sizeof s->icon) < 0) s->icon[0] = 0;
+    }
+    if (tgc_exec_path(field[5], s->run, sizeof s->run) < 0) s->run[0] = 0;
     /* mod id: the part of the entry id before the last '.' */
     snprintf(s->mod, sizeof s->mod, "%s", field[0]);
     char *dot = strrchr(s->mod, '.');
@@ -178,8 +181,8 @@ static int add_menu_line(char *line) {
 
 /* Parse the generated menu file. Malformed lines are skipped and logged. */
 static void load_menu_file(void) {
-    char path[300];
-    snprintf(path, sizeof path, "%s/%s", TG_PATH_CURRENT, TG_FILE_MENU);
+    char path[512];
+    if (tgc_file_path(TG_FILE_MENU, path, sizeof path) < 0) return;
     FILE *f = fopen(path, "re");
     if (!f) return;
     char line[1024];

@@ -7,7 +7,7 @@ import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, 
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
-import { requirePermissive } from "./selinux.ts";
+import { requireAccess, requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -97,7 +97,23 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
     await upload(dev, stage, plan, opts);
     opts.step?.("commit");
     opts.log(ram ? "installing into RAM…" : "installing (atomic swap, /vendor read-only afterwards)…");
-    const commit = await tgd(dev, `commit ${shq(stage)}${ram ? " --ram" : ""}`, `${stage}/files/${device.files.tgd}`);
+    let commit;
+    if (opts.firmware.enforcing) {
+      /* the staged tgd runs in u:r:dji_services:s0; /vendor is remounted briefly by su (the
+       * dji_services commit verifies it is read-only again on the way out) */
+      await dev.sh(`mount -o remount,rw /vendor 2>&1`);
+      try {
+        commit = await tgd(dev, `commit ${shq(stage)}${ram ? " --ram" : ""}`, `${stage}/files/${device.files.tgd}`);
+      } finally {
+        /* remove the staged flat tgd in dji_services (su cannot unlink vendor_file), then
+         * read-only again */
+        await dev.sh(`mount -o remount,rw /vendor 2>&1 || true`).catch(() => {});
+        await dev.privileged?.(`rm -f /vendor/tg_stage_tgd`).catch(() => {});
+        await dev.sh(`sync; mount -o remount,ro /vendor 2>&1 || true`).catch(() => {});
+      }
+    } else {
+      commit = await tgd(dev, `commit ${shq(stage)}${ram ? " --ram" : ""}`, `${stage}/files/${device.files.tgd}`);
+    }
     if (!commit.ok) throw new Error(`install failed: ${commit.error}`);
     return commit;
   } catch (e) {
@@ -116,6 +132,8 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
  * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
  * rc not loadable) the old one comes back unchanged. */
 export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+  if (dev.firmware && !dev.firmware.usbMode) throw new Error(`the tinkerglass USB mode is not supported on firmware ${dev.firmware.version ?? "unknown"}`);
+  requireAccess(dev, "usb");
   requirePermissive(dev);
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
@@ -159,13 +177,15 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
 const USB_RESTART = "the goggles still run the previous USB rules: restart them once to use the tinkerglass USB mode";
 
 /** Real install, goggles reachable, the mode enabled and not active, no restart pending: the USB
- * switch applies. */
-export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active && !s.usb.restart;
+ * switch applies (when firmware has the USB mode at all). */
+export const usbSwitchWanted = (s: TgdStatus | null, fw?: FirmwareInfo | null) =>
+  (!fw || fw.usbMode) && !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active && !s.usb.restart;
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
 export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
-  return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
+  if (dev.firmware && !dev.firmware.usbMode) return dev;
+  return usbSwitchWanted(await status(dev).catch(() => null), dev.firmware) ? enterUsbMode(dev, o) : dev;
 }
 
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
@@ -178,15 +198,16 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   if (sel.bootStart && !ram && !opts.firmware.bootStart)
     log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
   if (ram && sel.bootStart) log("a RAM install cannot start at boot; installing without boot start");
-  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
+  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version, opts.firmware.platform);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
   if (ram && !fitsRamInstall(plan))
     throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
-  requirePermissive(dev);
+  requireAccess(dev, ram ? "ram" : "install");
+  if (opts.firmware.enforcing && ram) throw new Error("a RAM try is not supported on an Enforcing firmware; install permanently");
   await opts.preflight?.();
-  const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
+  const legacy = opts.replaceNatartos && !opts.firmware.enforcing ? await detectLegacy(dev) : null;
   // natartos never starts by itself (no init script); a running one was started from a shell
   if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
   const before = await status(dev);
@@ -194,15 +215,16 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   opts.step?.("prepare");
   // a real install replaces natartos; a RAM try leaves /vendor alone (inactive files are harmless)
   if (legacy && (legacy.present || legacy.leftovers) && !ram) await removeLegacy(dev, log);
+  if (opts.replaceNatartos && opts.firmware.enforcing && legacy?.present) log("natartos migration needs permissive SELinux; skipped");
   // A running session switches to the new version after the commit, without the stock UI in
   // between (which tgd would have to let settle for ui_settle_s before starting the mods). Not
   // when the install moves between RAM and /vendor (the commit stops the session then), nor
   // when tgd itself changes: the running tgd stays until the next start.
   // The USB switch (below) ends sessions started from the shell, so with it the session is
   // stopped here, as for any install that cannot switch in place.
-  const wantUsb = !ram && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active && !before.usb.restart : true);
+  const wantUsb = !ram && opts.firmware.usbMode && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active && !before.usb.restart : true);
   if (opts.usbSwitch && before?.usb?.restart) log(USB_RESTART);
-  const switching = before?.session.running && !wantUsb ? await canSwitch(dev, before, plan, ram, log) : false;
+  const switching = before?.session.running && !wantUsb && !opts.firmware.enforcing ? await canSwitch(dev, before, plan, ram, log) : false;
   // otherwise stop it now, not after the upload: the stock UI this brings back settles meanwhile
   if (before?.session.running && !switching) {
     log("stopping the running session…");
@@ -333,14 +355,28 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
 const LOCAL_TMP = "/data/local/tmp";
 
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
+/** Remove N3 flat temporary/stage files after a tgd process that ran from them exited. */
+async function cleanupN3Temps(dev: Device): Promise<void> {
+  if (!dev.firmware?.enforcing || !dev.privileged) return;
+  await dev.sh("mount -o remount,rw /vendor 2>&1 || true").catch(() => {});
+  await dev.privileged("rm -f /vendor/.tg_tgd.* /vendor/tg_stage_tgd").catch(() => {});
+  await dev.sh("sync; mount -o remount,ro /vendor 2>&1 || true").catch(() => {});
+}
+
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
-  requirePermissive(dev);
+  requireAccess(dev, "uninstall");
   const args = `uninstall${purge ? " --purge" : ""}`;
   const removing = () => log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
   let r: Record<string, unknown>, left: number | null;
   if (await status(dev)) {
     removing();
-    r = await tgdOk(dev, args);
+    try {
+      r = await tgdOk(dev, args);
+    } catch (e) {
+      await cleanupN3Temps(dev).catch(() => {});
+      throw e;
+    }
+    await cleanupN3Temps(dev);
     await removeLocalTmp(dev);
     left = typeof r.left === "number" ? r.left : null;
   } else {
@@ -414,14 +450,14 @@ export async function writeData(dev: Device, mod: string, file: string, data: Ui
 
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */
 export async function setBootStart(dev: Device, on: boolean) {
-  requirePermissive(dev);
+  requireAccess(dev, "boot");
   return tgdOk(dev, on ? "arm" : "disarm");
 }
 
 /** Kill switch: on stops the session first; off plants the trigger again if armed. "on" is only
  *  our state file, so it is tried also under enforcing. */
 export async function setSafeMode(dev: Device, on: boolean) {
-  if (!on) requirePermissive(dev);
+  if (!on) requireAccess(dev, "boot");
   if (on) await tgd(dev, "stop");
   return tgdOk(dev, `safe ${on ? "on" : "off"}`);
 }
@@ -437,7 +473,9 @@ export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
 export async function setBootMode(dev: Device, mode: BootMode) {
   if (mode === "never") return setSafeMode(dev, true);
-  requirePermissive(dev);
+  requireAccess(dev, "boot");
+  if (dev.firmware && !dev.firmware.bootStart)
+    throw new Error(`boot start is not possible on firmware ${dev.firmware.version ?? "unknown"}: ${dev.firmware.bootStartNote ?? "untested"}`);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
   if (mode === "on" && s?.ram) throw new Error("a temporary install is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
@@ -459,7 +497,7 @@ export async function setBootMode(dev: Device, mode: BootMode) {
 /** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux permissive; wait for
  * health. */
 export async function startSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
-  requirePermissive(dev);
+  requireAccess(dev, "start");
   const { log } = o;
   log("starting the mods…");
   await retrying(dev, () => tgdOk(dev, "stop"), 4, log).catch(() => {});

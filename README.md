@@ -31,6 +31,8 @@ are never modified, and one click puts the goggles back the way they were.
 
 > [!WARNING]
 > **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600`; use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
+>
+> **Goggles N3 (`zv300`, fw `01.00.0900`):** SELinux stays enforcing, so permanent installs use the flat Enforcing layout (`/data/tinkerglass/versions` + flat `/vendor/tgv_*`, boot via `/vendor/tg_boot.rc` + `/vendor/tg_bootstrap.so`) and the `dji_services` service lane. The core UI (`core.display` + `core.menu`) installs/updates/uninstalls and starts at power-on; optional mods are not yet ported to `zv300`, RAM tries and the tinkerglass USB mode are unavailable. Build an N3 bundle with `TG_TARGET=n3 ./tg dev build`, then `./tg install --boot-start`.
 
 <p align="center">
   <img src="docs/images/settings-on-goggles.png" alt="The tinkerglass settings on the goggles, over the stock home screen with the Aurora background" width="720">

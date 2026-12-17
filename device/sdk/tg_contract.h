@@ -45,6 +45,15 @@
 #define TG_PATH_USB_SYSFS "/sys/bus/usb/devices"
 #define TG_PATH_USB_NODES "/dev/bus/usb"
 
+#define TG_N3_VENDOR_ROOT "/data/tinkerglass/versions"
+#define TG_N3_CURRENT "/data/tinkerglass/current"
+#define TG_N3_BOOT_RC "/vendor/tg_boot.rc"
+#define TG_N3_BOOTSTRAP "/vendor/tg_bootstrap.so"
+#define TG_N3_FLAT_DIR "/vendor"
+#define TG_N3_FLAT_PREFIX "tgv_"
+#define TG_N3_PLATFORM "zv300"
+#define TG_N3_FIRMWARE "01.00.0900"
+
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
 #define TG_FILE_SETTINGS "settings"
@@ -57,6 +66,7 @@
 #define TG_FILE_USB_MODE "usb_mode"
 #define TG_FILE_BOOT_RC "boot.rc"
 #define TG_FILE_LOADER "lib/loader.so"
+#define TG_FILE_BOOTSTRAP "lib/bootstrap.so"
 #define TG_FILE_LOG "tinkerglass.log"
 #define TG_FILE_HEALTH "health"
 #define TG_FILE_BREADCRUMB "breadcrumb"

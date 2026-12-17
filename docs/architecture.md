@@ -66,6 +66,21 @@ A RAM try is a tmpfs that `tgd commit --ram` mounts over
 `/vendor/tinkerglass` itself (creating the empty mount point once); a real install or an uninstall
 unmounts it first.
 
+### N3 Enforcing layout (`contract/device.json` `n3`)
+
+On Goggles N3 (`zv300`, fw `01.00.0900`) SELinux stays enforcing and no domain may create directories or relabel files in `/vendor`; flat `/vendor` files are writable/executable by `dji_services` with the default `vendor_file` label. Permanent installs therefore use a flat layout selected by `firmware.json` `enforcing: true`:
+
+```
+/data/tinkerglass/versions/v<ver>-<id>/   full version tree (index, menu, settings, fonts, assets, copies)
+/data/tinkerglass/current                 regular pointer file with the version dir name (no symlink)
+/vendor/tgv_<dir>_<rel with ~ for />      flat executable/library mirrors (bin/tgd, lib/*.so, core/*.so, */bin/*)
+/vendor/tg_bootstrap.so                   fixed preload constructor (execs current flat bin~tgd)
+/vendor/tg_boot.rc                        fixed N3 boot.rc
+/cache/upgrade_test/                      same saved-command trigger, payload: ctl.loadrc /vendor/tg_boot.rc
+```
+
+`tgd boot`/`start` services in the N3 boot.rc run the stock `/system/bin/dji_glasses` (`dji_services_exec`, so init enters `u:r:dji_services:s0`) with `LD_PRELOAD=/vendor/tg_bootstrap.so` and `TG_TGD_ARG=boot|start`; the bootstrap resolves `/data/tinkerglass/current` and execs the current flat `bin~tgd`. `tgd` running in `dji_services` commits version trees and flat mirrors, swaps `current` atomically (pointer file), and controls the stock UI through `dji.glasses_service` instead of `ctl.start/stop`. Host commands (`tg status`, `install`, `start`, `boot`, `uninstall`, …) run tgd in `dji_services` via the N3 fw0900 `dji_blackbox` 19/31 log-export lane through `Device.privileged`; `su` writes the upload stage in `/data` and remounts `/vendor` only around commit/uninstall. RAM tries and the tinkerglass USB mode are disabled on N3. Files whose path is a shared object or lies under `bin/` resolve to the flat mirror via `tgc_exec_path`; all other files (menu, settings, assets, fonts) stay in the data version tree. `lib/bootstrap.so` and `/vendor/tg_boot.rc` are runtime files in the bundle; commit publishes the fixed flat copies atomically.
+
 Why `/data/tinkerglass`, and why labeled `system_data_file`: under enforcing SELinux the stock UI
 domain `dji_services` may not write `/data/local/tmp`, and on `vendor_data_file` it may use files
 but not directories. `dji_domain`, which contains `dji_services`, has full rights on
@@ -89,7 +104,7 @@ started it. Which domain a part runs in depends on who started `tgd`:
 |---|---|---|---|---|
 | boot trigger (the fixed command line) | `sh -c` under DJI's `upgrade_test` | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()` | `start_dji_system` | — |
 | `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, temporary install, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
-| `tgd status`, `commit`, `arm`, … | short-lived `tgd` | the ADB shell | — | `su` |
+| `tgd status`, `commit`, `arm`, … | short-lived `tgd` | the ADB shell (permissive G3) / the N3 service lane (`Device.privileged`, `dji_services`) | — | `su` (G3), `dji_services` (N3 Enforcing) |
 | modded UI | `dji_glasses` (DJI's binary), child of `tgd` | `tgd` (fork, exec with `LD_PRELOAD`) | `dji_services` | `dji_services` |
 | loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`) | inside that `dji_glasses` | `LD_PRELOAD` (loader first) | same as the UI | same as the UI |
 | apps: `core.settings` (`tinkerglass_settings`), PC Display (`pcdisplay_bridge`) | their own processes, children of `dji_glasses` | `core.menu` (fork/exec, own session, no `LD_PRELOAD`) | `dji_services` | `dji_services` |
@@ -100,7 +115,7 @@ started it. Which domain a part runs in depends on who started `tgd`:
 
 Consequences: everything of ours runs in `dji_services`, the stock UI's own domain, so the policy
 DJI wrote for its UI is what our code gets (see the label choices above and the known limits in
-[safety.md](safety.md)). SELinux is permissive for all of it (safety.md, I8): `tgd boot` clears
+[safety.md](safety.md)). On N3 Enforcing the flat layout keeps that domain without changing SELinux or `/vendor` structure: `dji_services` may `execute_no_trans` flat `vendor_file` payloads, map them as `LD_PRELOAD`, read the `/data` tree (which it cannot execute) and remount `/vendor` briefly for flat writes; the host reaches `tgd` through the stock log-export lane. On G3, SELinux is permissive for all of it (safety.md, I8): `tgd boot` clears
 the kernel's enforce flag after its boot gates through `/dev/mem` (labelled `device`, which
 `dji_domain` may map), and a host switches goggles that booted stock when its ADB connection
 opens. No stock domain logs a denial on the goggles, so this changes nothing for DJI's services;

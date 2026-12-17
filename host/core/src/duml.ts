@@ -57,6 +57,21 @@ export function makePkt(dst: number, cmdSet: number, cmdId: number, payload: num
   return frame([HOST, dst, seq & 0xff, (seq >> 8) & 0xff, ack, cmdSet, cmdId, ...payload]);
 }
 
+/** N3 fw 01.00.0900 `dji_blackbox` log-export lane: sender 0x0a -> receiver 0x5d, cmdset
+ * 0x19 / cmd 0x31, payload 01 02 00 <len> <client string> 00. The client string runs after
+ * "busybox df | grep <string>"; "foo;" makes the grep match nothing and the rest run in
+ * u:r:dji_services:s0. Reply payload is one status byte (0x00/0xe8 ok, 0xd7 busy, 0xe0 no handler). */
+export function n3BlackboxFrame(client: string, seq: number): Uint8Array {
+  const bytes = new TextEncoder().encode(client);
+  if (bytes.length > 254) throw new Error("N3 service command too long (>254 bytes)");
+  const body = [0x0a, 0x5d, seq & 0xff, (seq >> 8) & 0xff, 0x40, 0x19, 0x31, 0x01, 0x02, 0x00, bytes.length, ...bytes, 0x00];
+  return frame(body);
+}
+
+export function n3BlackboxCommand(cmd: string, seq = 0xe002): Uint8Array {
+  return n3BlackboxFrame("foo;" + cmd, seq);
+}
+
 export interface DumlPort { iface: number; epOut: number; epIn: number }
 
 export interface EnablePlan {

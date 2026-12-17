@@ -11,6 +11,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
@@ -25,6 +26,10 @@
 #endif
 
 int plat_service(const char *name, int start) {
+    /* N3 Enforcing: dji_services may set dji.glasses_service (the stock rc's property
+     * trigger) but not ctl.start/ctl.stop; both start/stop of the stock UI use it. */
+    if (tgc_n3() && !strcmp(name, TG_INIT_UI_SERVICE))
+        return plat_prop_set("dji.glasses_service", start ? "1" : "0");
     return plat_prop_set(start ? "ctl.start" : "ctl.stop", name);
 }
 
@@ -50,9 +55,33 @@ int plat_prop_set(const char *name, const char *value) {
 }
 
 int plat_remount(const char *mountpoint, int rw) {
-    unsigned long flags = MS_REMOUNT | (rw ? 0 : MS_RDONLY);
-    if (mount(NULL, mountpoint, NULL, flags, NULL) == 0) return 0;
-    tgc_log('E', "tgd", "remount %s %s failed: %s", mountpoint, rw ? "rw" : "ro", strerror(errno));
+    /* /system/bin/mount reads the current mount flags/options; a raw mount(NULL, ...,
+     * MS_REMOUNT|MS_RDONLY) is rejected on the N3 ext4 /vendor (seclabel,relatime). */
+    int pp[2];
+    if (pipe(pp) < 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pp[0]);
+        dup2(pp[1], 2);
+        close(pp[1]);
+        execl("/system/bin/mount", "mount", "-o", rw ? "remount,rw" : "remount,ro", mountpoint, (char *)NULL);
+        _exit(127);
+    }
+    close(pp[1]);
+    char err[256] = "";
+    ssize_t n = 0;
+    while (n < (ssize_t)sizeof err - 1) {
+        ssize_t r = read(pp[0], err + n, sizeof err - 1 - (size_t)n);
+        if (r <= 0) break;
+        n += r;
+    }
+    close(pp[0]);
+    err[n > 0 ? n : 0] = 0;
+    int st = 0;
+    while (pid > 0 && waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    if (pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) return 0;
+    tgc_log('E', "tgd", "remount %s %s failed (status %d): %s", mountpoint, rw ? "rw" : "ro", st, err);
+    errno = EIO;
     return -1;
 }
 

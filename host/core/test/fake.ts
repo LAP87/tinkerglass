@@ -17,6 +17,11 @@ export class FakeGoggles implements Device {
   switchable = true;
   /** the mode at each `runcon` (the switch into the boot domain is denied under enforcing) */
   readonly runconModes: string[] = [];
+  /** build property reported by getprop (N3: 10.00.59.41) */
+  build = "10.00.67.17";
+  /** N3 Enforcing layout: privileged() runs a shell command with TG_N3=1 */
+  n3 = false;
+  readonly privilegedCommands: string[] = [];
   constructor(readonly root: string) {}
 
   /** /vendor/x, /data/x, /system/x → <root>/vendor/x … (not /proc, /sys, /dev). */
@@ -39,7 +44,7 @@ export class FakeGoggles implements Device {
       if (this.switchable) this.selinux = "Permissive";
       return { out: "", code: 0 };
     }
-    if (/^getprop ro\.dji\.build\.version/.test(cmd)) return { out: "10.00.67.17\n", code: 0 };
+    if (/^getprop ro\.dji\.build\.version/.test(cmd)) return { out: `${this.build}\n`, code: 0 };
     if (/^setprop /.test(cmd)) return { out: "", code: 0 };
     // the running tgd is the host build: report what the goggles would, the installed tgd
     if (/^sha256sum \/proc\/\d+\/exe/.test(cmd)) {
@@ -62,5 +67,15 @@ export class FakeGoggles implements Device {
 
   async pull(path: string): Promise<Uint8Array> {
     return new Uint8Array(readFileSync(this.root + path));
+  }
+
+  /** Simulated dji_services lane for an N3 fake root: runs the mapped command with TG_N3=1. */
+  async privileged(command: string): Promise<ShellResult> {
+    this.privilegedCommands.push(command);
+    if (!this.n3) return { out: "privileged not available\n", code: 1 };
+    const r = spawnSync("sh", ["-c", this.map(command)], {
+      env: { ...fakeEnv(this.root), TG_N3: "1" }, encoding: "utf8", timeout: 30000,
+    });
+    return { out: (r.stdout ?? "") + (r.stderr ?? ""), code: r.status ?? -1 };
   }
 }

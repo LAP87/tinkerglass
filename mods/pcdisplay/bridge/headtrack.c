@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "bridge.h"
+#include "tgc.h"
 #include "tg_hub.h"
 
 static pthread_t g_thr;
@@ -105,12 +106,8 @@ void headtrack_stop(void) {
 /* `pcdisplay_bridge -Z`: the hub's stopper sends the MCU stop, unless a running hub owns the
  * stream (it stops it itself; a stop from outside would break its other clients). */
 int headtrack_stop_cli(void) {
-    char hub[256];
-    const char *root = "";
-#ifdef TG_HOST
-    root = getenv("TG_ROOT") ? getenv("TG_ROOT") : "";
-#endif
-    snprintf(hub, sizeof hub, "%s%s/%s", root, TG_PATH_CURRENT, TG_FILE_HUB);
+    char hub[TGC_PATH_MAX];
+    if (tgc_exec_path(TG_FILE_HUB, hub, sizeof hub) < 0) hub[0] = 0;
     unsetenv("LD_PRELOAD");   /* the hub must not load the mods meant for dji_glasses */
     execl(hub, "tinkerglass_hub", "-Z", (char *)NULL);
     fprintf(stderr, "[tinkerglass] MCU attitude: no tinkerglass hub at %s (%s); this bridge never starts the stream\n",

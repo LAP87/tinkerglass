@@ -210,9 +210,10 @@ export function buildVersion(root: string): string {
 
 export async function build(
   root: string,
-  opts: { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
+  opts: { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void; target?: "g3" | "n3" } = {},
 ): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
+  const target = opts.target ?? (process.env.TG_TARGET === "n3" ? "n3" : "g3");
   const mods = selectBuildMods(root, opts);
   // Generated contract header and platform protobuf code must be current.
   for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
@@ -275,9 +276,17 @@ export async function build(
   compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")], { libs: ["dl"] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
+  compile("lib", device.files.bootstrap, [join(root, "device/runtime/boot/bootstrap.c"), join(common, "tgc.c")], { libs: ["dl"] });
   const rcRel = device.files.boot_rc;
-  checkBootRc(readFileSync(join(root, "device/runtime/boot/boot.rc"), "utf8"));
-  copyFileSync(join(root, "device/runtime/boot/boot.rc"), join(stage, rcRel));
+  const rcSrc = join(root, target === "n3" ? "device/runtime/boot/boot.n3.rc" : "device/runtime/boot/boot.rc");
+  const rcText = readFileSync(rcSrc, "utf8");
+  if (target === "n3") {
+    for (const want of ["/vendor/tg_bootstrap.so", "setenv TG_TGD_ARG boot", "setenv TG_N3 1", "/system/bin/dji_glasses"])
+      if (!rcText.includes(want)) throw new Error(`N3 boot.rc missing ${want}`);
+  } else {
+    checkBootRc(rcText);
+  }
+  copyFileSync(rcSrc, join(stage, rcRel));
   files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
   for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {

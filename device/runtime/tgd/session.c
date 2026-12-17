@@ -145,8 +145,23 @@ static void clear_child_files(void) {
     }
 }
 
-/* "mods/<id>/..." → id, "core/<n>.so" → core.<n>, loader → loader */
+/* "mods/<id>/..." → id, "core/<n>.so" → core.<n>, loader → loader. On the N3
+ * flat paths are /vendor/tgv_<version>_<encoded relpath> (~ for /). */
 static void mod_of_path(const char *path, char *out, size_t n) {
+    char decoded[TGC_PATH_MAX];
+    if (tgc_n3()) {
+        const char *slash = strrchr(path, '/');
+        const char *base = slash ? slash + 1 : path;
+        if (!strncmp(base, TG_N3_FLAT_PREFIX, strlen(TG_N3_FLAT_PREFIX))) {
+            const char *rest = base + strlen(TG_N3_FLAT_PREFIX);
+            const char *sep = strchr(rest, '_');
+            if (sep && sep[1]) {
+                snprintf(decoded, sizeof decoded, "/%s", sep + 1);
+                for (char *q = decoded + 1; *q; q++) if (*q == '~') *q = '/';
+                path = decoded;
+            }
+        }
+    }
     const char *s = strstr(path, "/mods/");
     if (s) {
         s += 6;
@@ -273,8 +288,10 @@ static int is_zombie(pid_t pid) {
     return c && c[1] == ' ' && (c[2] == 'Z' || c[2] == 'X');
 }
 static void stop_apps(void) {
-    char root[TGC_PATH_MAX];
-    tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
+    char root[TGC_PATH_MAX], flat[TGC_PATH_MAX];
+    tgc_path(root, sizeof root, tgc_n3() ? TG_N3_VENDOR_ROOT : TG_PATH_VENDOR_ROOT);
+    snprintf(flat, sizeof flat, "%s/%s", TG_N3_FLAT_DIR, TG_N3_FLAT_PREFIX);
+    size_t fl = strlen(flat);
     size_t rl = strlen(root);
     pid_t pids[MAX_APPS];
     int n = 0;
@@ -290,10 +307,17 @@ static void stop_apps(void) {
         ssize_t k = readlink(p, exe, sizeof exe - 1);
         if (k <= 0) continue;
         exe[k] = 0;
-        if (strncmp(exe, root, rl) || exe[rl] != '/') continue;
+        if (tgc_n3()) {
+            if (strncmp(exe, flat, fl)) continue;
+        } else {
+            if (strncmp(exe, root, rl) || exe[rl] != '/') continue;
+        }
         const char *base = strrchr(exe, '/') + 1;
         /* tg-usbd belongs to init and outlives sessions: restarting it unbinds USB (usb.c) */
-        if (!strncmp(base, "tgd", 3) || cores_is_core(base) || !strcmp(base, strrchr("/" TG_FILE_USBD, '/') + 1)) continue;
+        int is_tgd = !strncmp(base, "tgd", 3) || (tgc_n3() && strstr(base, "_bin~tgd"));
+        int is_core = cores_is_core(base) ||
+                      (tgc_n3() && (strstr(base, "_core~bin~tinkerglass_hub") || strstr(base, "_core~bin~tinkerglass_link")));
+        if (is_tgd || is_core || !strcmp(base, strrchr("/" TG_FILE_USBD, '/') + 1)) continue;
         tgc_log('I', "tgd", "stopping %s (pid %d), started from the menu", base, (int)pid);
         kill(pid, SIGTERM);
         pids[n++] = pid;
@@ -409,6 +433,7 @@ static pid_t spawn_ui(const char *preload, int expected) {
     signal(SIGTERM, SIG_DFL);
     setenv("LD_PRELOAD", preload, 1);
     setenv("TG_EXPECT", exp, 1);
+    if (tgc_n3()) setenv("TG_N3", "1", 1);
     execl(ui, "dji_glasses", "-g", "-f", (char *)NULL);
     _exit(127);
 }
@@ -482,11 +507,17 @@ static int daemonize(void) {
  * during the session doesn't change what a respawn loads), and the core processes of that version. */
 static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char *real, int *pin) {
     char cur[TGC_PATH_MAX];
-    tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
-    if (!realpath(cur, real)) return NULL;
+    if (tgc_n3()) {
+        if (tgc_current_tree(cur, sizeof cur) < 0 || !cur[0]) return NULL;
+    } else {
+        tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+        if (!realpath(cur, real)) return NULL;
+        snprintf(cur, sizeof cur, "%s", real);
+    }
     char dir[96];
     idx_dirname(x, dir, sizeof dir);
-    if (strcmp(dir, strrchr(real, '/') + 1)) return NULL;
+    if (strcmp(dir, strrchr(cur, '/') + 1)) return NULL;
+    snprintf(real, PATH_MAX, "%s", cur);
     size_t cap = (size_t)x->npreload * (TGC_PATH_MAX + 1) + 1;
     char *preload = calloc(1, cap);
     if (!preload) return NULL;
@@ -495,7 +526,13 @@ static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char 
         (*pin = open(index, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) { free(preload); return NULL; }
     for (int i = 0; i < x->npreload; i++) {
         size_t l = strlen(preload);
-        snprintf(preload + l, cap - l, "%s%s/%s", i ? ":" : "", real, x->preload[i]);
+        char pp[TGC_PATH_MAX];
+        if (tgc_n3()) {
+            if (tgc_exec_path(x->preload[i], pp, sizeof pp) < 0) { close(*pin); free(preload); return NULL; }
+        } else {
+            snprintf(pp, sizeof pp, "%s/%s", real, x->preload[i]);
+        }
+        snprintf(preload + l, cap - l, "%s%s", i ? ":" : "", pp);
     }
     *expected = x->npreload - 1;
     cores_setup(cores, real, x);
@@ -661,8 +698,9 @@ int cmd_session(int boot, int detach) {
         tgc_log('E', "tgd", "%s: cannot resolve %s", mode, TG_PATH_CURRENT);
         return boot ? 0 : tgd_fail("cannot resolve current version");
     }
-    /* every boot gate has passed: permissive from here, or no session */
-    if (boot && selinux_boot_permissive() < 0) {
+    /* every boot gate has passed: permissive from here, or no session. N3 Enforcing uses
+     * flat vendor payloads and /data trees and never toggles SELinux. */
+    if (boot && !tgc_n3() && selinux_boot_permissive() < 0) {
         /* counts as a failed start: a switch that cannot succeed fails on every boot, and the
          * ladder pauses boot start after that like after any other failed start */
         tgc_log('W', "tgd", "boot: SELinux switch failed, stock UI");

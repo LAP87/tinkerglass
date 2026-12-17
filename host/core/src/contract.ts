@@ -13,18 +13,32 @@ export interface FirmwareInfo {
   adbCmdId: number;
   selinuxState: string[];
   selinuxEnforceOffset: number;
+  /** SELinux cannot be made permissive; permanent installs use the flat Enforcing layout */
+  enforcing: boolean;
+  /** platform id from the contract, e.g. "zv902" / "zv300" */
+  platform: string;
+  /** tinkerglass USB mode is available on this firmware */
+  usbMode: boolean;
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
   bootStartNote?: string;
 }
 
+/** N3 Enforcing layout paths (contract n3). */
+export const n3 = (device as unknown as { n3: Record<string, string> }).n3;
+
 export function firmwareInfo(version: string | null): FirmwareInfo {
-  const fw = firmware.firmware as Record<string, { status: string; boot_start?: boolean; boot_start_note?: string }>;
+  const fw = firmware.firmware as Record<string, {
+    status: string; boot_start?: boolean; boot_start_note?: string; enforcing?: boolean;
+    platform?: string; usb_mode?: boolean; build?: string;
+  }>;
   const e = version ? fw[version] : undefined;
   // the kernel and DUML values are one set for every firmware
   return {
     version, status: e ? (e.status === "supported" ? "supported" : "untested") : "unknown", latest: firmware.latest,
     adbCmdId: firmware.adb_cmd_id, selinuxState: firmware.selinux_state, selinuxEnforceOffset: firmware.selinux_enforce_offset,
+    enforcing: e?.enforcing === true, platform: e?.platform ?? device.platform,
+    usbMode: e?.usb_mode !== false,
     bootStart: e?.boot_start === true, bootStartNote: e ? e.boot_start_note : "untested firmware",
   };
 }

@@ -108,13 +108,22 @@ test("firmware from the build: the control link's 'version|display id' resolves 
   assert.equal(firmwareFromBuild(""), null, "the entries without a known build match nothing");
 });
 
-test("untested and unknown firmware: the 1600 ADB and SELinux values, no boot start", () => {
+test("untested and unknown firmware: the 1600 ADB and SELinux values; N3 has its Enforcing layout and boot trigger", () => {
   for (const [v, status] of [["01.00.0900", "untested"], ["01.00.1500", "untested"], ["01.00.9999", "unknown"]]) {
     const fw = firmwareInfo(v);
     assert.equal(fw.status, status);
     assert.equal(fw.adbCmdId, 100);
     assert.deepEqual(fw.selinuxState, ["0x17b6648", "0x17e6888"]);
     assert.equal(fw.selinuxEnforceOffset, 1);
-    assert.equal(fw.bootStart, false);
+    if (v === "01.00.0900") {
+      assert.equal(fw.enforcing, true);
+      assert.equal(fw.platform, "zv300");
+      assert.equal(fw.usbMode, false);
+      assert.equal(fw.bootStart, true);
+      assert.equal(firmwareFromBuild("10.00.59.41"), "01.00.0900");
+    } else {
+      assert.equal(fw.enforcing, false);
+      assert.equal(fw.bootStart, false);
+    }
   }
 });

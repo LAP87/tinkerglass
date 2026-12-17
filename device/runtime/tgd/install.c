@@ -48,8 +48,10 @@ static int vendor_ro_real(void) {
 /* Always called on the way out of a /vendor write. */
 static int vendor_ro(void) { return g_ram ? 0 : vendor_ro_real(); }
 
-/* A directory on /vendor (or in the RAM root), mode and label from the contract. */
+/* A directory on /vendor (or in the RAM root), mode and label from the contract.
+ * The N3 flat layout keeps its version trees in /data (system_data_file). */
 static int vendor_dir(const char *real, mode_t mode, const char *label) {
+    if (tgc_n3()) { mode = TG_TREE_DATA_MODE; label = TG_TREE_DATA_LABEL; }
     char why[300];
     int r = tree_dir(real, mode, label, 1, 0, why, sizeof why);
     if (r != 0) tgc_log('E', "tgd", "%s", why);
@@ -70,9 +72,18 @@ static int make_parents(const char *base, const char *rel) {
     return 0;
 }
 
-static void vendor_root(char *out, size_t n) { tgc_path(out, n, TG_PATH_VENDOR_ROOT); }
+static void vendor_root(char *out, size_t n) {
+    tgc_path(out, n, tgc_n3() ? TG_N3_VENDOR_ROOT : TG_PATH_VENDOR_ROOT);
+}
 
-static long long vendor_free(void) { return plat_free_bytes(TG_PATH_VENDOR_MOUNT); }
+static long long vendor_free(void) {
+    if (tgc_n3()) {
+        char p[TGC_PATH_MAX];
+        tgc_path(p, sizeof p, TG_PATH_DATA_ROOT);
+        return plat_free_bytes(p);
+    }
+    return plat_free_bytes(TG_PATH_VENDOR_MOUNT);
+}
 
 /* The install receipt, state/install_id: "<ram|vendor> <id> <dir> <previous|->" for the latest
  * commit. Settle and revert need its ID and dir, so a stale installer acts on nothing. */
@@ -157,6 +168,7 @@ static int enter_ram(char *err, size_t n) {
     char root[TGC_PATH_MAX];
     vendor_root(root, sizeof root);
     int r = check_root();
+    if (tgc_n3()) { snprintf(err, n, "a RAM try is not supported on the N3 Enforcing layout"); return -1; }
     if (r < 0) { snprintf(err, n, "%s is not a directory", TG_PATH_VENDOR_ROOT); return -1; }
     if (plat_is_tmpfs(root)) return 0;
     char current[96], previous[96];
@@ -189,6 +201,7 @@ static int enter_ram(char *err, size_t n) {
 /* End a RAM install (before a real install or an uninstall): stop its
  * session, stock UI back, unmount. What is on /vendor below shows again. */
 static int leave_ram(char *err, size_t n) {
+    if (tgc_n3()) return 0;
     char root[TGC_PATH_MAX];
     vendor_root(root, sizeof root);
     if (check_root() < 0) { snprintf(err, n, "%s is not a directory", TG_PATH_VENDOR_ROOT); return -1; }
@@ -214,6 +227,7 @@ int cmd_leave_ram(void) {
 }
 
 int tgd_is_ram(void) {
+    if (tgc_n3()) return 0;
     char root[TGC_PATH_MAX];
     vendor_root(root, sizeof root);
     return plat_is_tmpfs(root);
@@ -238,8 +252,104 @@ static int verify_stage(const idx_t *x, const char *stage, long long *total, cha
     return 0;
 }
 
-static int write_version(const idx_t *x, const char *stage, const char *dst, const char *index_src) {
+/* A Linux write lease is refused while *any* other open file description exists,
+ * including one held only by an executable or mmap. No PID list or /proc access needed. */
+static int busy_file(const char *path, const struct stat *st, int type, struct FTW *walk) {
+    (void)walk;
+    if (type == FTW_D) return 0;
+    if (type != FTW_F || !S_ISREG(st->st_mode)) return 1;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return 1;
+    int busy = fcntl(fd, F_SETLEASE, F_WRLCK) < 0;
+    close(fd);
+    return busy;
+}
+
+/* Flat vendor mirrors (N3): versioned /vendor/tgv_<dirname>_<rel with ~> and the fixed
+ * /vendor/tg_bootstrap.so. Written temp+rename so a running old version never sees a
+ * partial file; /vendor must be read-write during commit/uninstall. */
+static int copy_flat(const char *src, const char *dst, mode_t mode) {
+    char tmp[TGC_PATH_MAX];
+    snprintf(tmp, sizeof tmp, "%s.new", dst);
+    unlink(tmp);
+    if (tgc_copy_file(src, tmp, mode) < 0) return -1;
+    if (rename(tmp, dst) < 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
+static void flat_prefix(const char *name, char *out, size_t n) {
+    snprintf(out, n, "%s/%s%s_", TG_N3_FLAT_DIR, TG_N3_FLAT_PREFIX, name);
+}
+
+static int flat_version_busy(const char *name) {
+    char dir[TGC_PATH_MAX], prefix[TGC_PATH_MAX];
+    tgc_path(dir, sizeof dir, TG_N3_FLAT_DIR);
+    flat_prefix(name, prefix, sizeof prefix);
+    size_t pl = strlen(prefix);
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int busyv = 0;
+    struct dirent *e;
+    while (!busyv && (e = readdir(d))) {
+        if (strncmp(e->d_name, prefix + strlen(TG_N3_FLAT_DIR) + 1, pl - (strlen(TG_N3_FLAT_DIR) + 1))) continue;
+        char p[TGC_PATH_MAX];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (lstat(p, &st) == 0 && S_ISREG(st.st_mode) && busy_file(p, &st, FTW_F, NULL)) busyv = 1;
+    }
+    closedir(d);
+    return busyv;
+}
+
+static int flat_version_remove(const char *name) {
+    char dir[TGC_PATH_MAX], prefix[TGC_PATH_MAX];
+    tgc_path(dir, sizeof dir, TG_N3_FLAT_DIR);
+    flat_prefix(name, prefix, sizeof prefix);
+    const char *base_prefix = strrchr(prefix, '/');
+    base_prefix = base_prefix ? base_prefix + 1 : prefix;
+    size_t pl = strlen(base_prefix);
+    DIR *d = opendir(dir);
+    if (!d) return errno == ENOENT ? 0 : -1;
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, base_prefix, pl)) continue;
+        char p[TGC_PATH_MAX];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (unlink(p) < 0 && errno != ENOENT) rc = -1;
+    }
+    closedir(d);
+    return rc;
+}
+
+static int flat_remove_all(void) {
+    char dir[TGC_PATH_MAX], self[TGC_PATH_MAX] = "";
+    tgc_path(dir, sizeof dir, TG_N3_FLAT_DIR);
+    const char *pfx = TG_N3_FLAT_PREFIX;
+    size_t pl = strlen(pfx);
+    ssize_t sl = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (sl > 0) self[sl] = 0;
+    DIR *d = opendir(dir);
+    if (!d) return errno == ENOENT ? 0 : -1;
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, pfx, pl) && strncmp(e->d_name, ".tg_", 4)) continue;
+        char p[TGC_PATH_MAX];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        /* a running unlinked executable keeps /vendor busy on the read-only remount */
+        if (self[0] && !strcmp(p, self)) continue;
+        if (unlink(p) < 0 && errno != ENOENT) rc = -1;
+    }
+    closedir(d);
+    return rc;
+}
+
+static int write_version(const idx_t *x, const char *stage, const char *dst, const char *index_src,
+                         const char *dirname) {
+    int n3 = tgc_n3();
     if (vendor_dir(dst, TG_TREE_VENDOR_MODE, TG_TREE_VENDOR_LABEL) < 0) return -1;
+    int have_bootstrap = 0;
     for (int i = 0; i < x->nfiles; i++) {
         const idx_file *f = &x->files[i];
         char src[TGC_PATH_MAX], out[TGC_PATH_MAX];
@@ -250,17 +360,36 @@ static int write_version(const idx_t *x, const char *stage, const char *dst, con
             tgc_log('E', "tgd", "copy %s: %s", f->path, strerror(errno));
             return -1;
         }
-        if (plat_set_label(out, idx_label_context(f->label)) < 0) return -1;
+        if (!n3 && plat_set_label(out, idx_label_context(f->label)) < 0) return -1;
+        if (n3 && tgc_is_exec_rel(f->path)) {
+            char flat[TGC_PATH_MAX];
+            if (tgc_flat_slot(dirname, f->path, flat, sizeof flat) < 0 ||
+                copy_flat(src, flat, f->mode) < 0) {
+                tgc_log('E', "tgd", "flat copy %s: %s", f->path, strerror(errno));
+                return -1;
+            }
+            if (!strcmp(f->path, TG_FILE_BOOTSTRAP)) {
+                char boot[TGC_PATH_MAX];
+                tgc_path(boot, sizeof boot, TG_N3_BOOTSTRAP);
+                if (copy_flat(src, boot, 0644) < 0) return -1;
+                have_bootstrap = 1;
+            }
+        }
+    }
+    if (n3 && !have_bootstrap) {
+        tgc_log('E', "tgd", "index has no %s for the N3 boot service", TG_FILE_BOOTSTRAP);
+        return -1;
     }
     char out[TGC_PATH_MAX];
     snprintf(out, sizeof out, "%s/%s", dst, TG_FILE_INDEX);
-    if (tgc_copy_file(index_src, out, 0644) < 0 || plat_set_label(out, TG_LABEL_FILE) < 0) return -1;
+    if (tgc_copy_file(index_src, out, 0644) < 0 ||
+        (!n3 && plat_set_label(out, TG_LABEL_FILE) < 0)) return -1;
     return tgc_fsync_dir(dst);
 }
 
 static int prepare_rc(const char *src) {
     char rc[TGC_PATH_MAX], tmp[TGC_PATH_MAX];
-    tgc_path(rc, sizeof rc, TG_PATH_BOOT_RC);
+    tgc_path(rc, sizeof rc, tgc_boot_rc());
     struct stat st;
     if (lstat(rc, &st) == 0) { if (!S_ISREG(st.st_mode)) return -1; }
     else if (errno != ENOENT) return -1;
@@ -271,24 +400,42 @@ static int prepare_rc(const char *src) {
     if (tgc_read(rc, have, sizeof have) == wl && !memcmp(want, have, (size_t)wl)) return 0;
     snprintf(tmp, sizeof tmp, "%s.new", rc);
     unlink(tmp);
-    if (tgc_copy_file(src, tmp, 0644) < 0 || plat_set_label(tmp, TG_LABEL_FILE) < 0) { unlink(tmp); return -1; }
+    if (tgc_copy_file(src, tmp, 0644) < 0 ||
+        (!tgc_n3() && plat_set_label(tmp, TG_LABEL_FILE) < 0)) { unlink(tmp); return -1; }
+    if (tgc_n3()) {
+        if (rename(tmp, rc) < 0) { unlink(tmp); return -1; }
+        char fd[TGC_PATH_MAX];
+        tgc_path(fd, sizeof fd, TG_N3_FLAT_DIR);
+        tgc_fsync_dir(fd);
+        return 1;
+    }
     return 1;
 }
 
 static int remove_rc(void) {
     char rc[TGC_PATH_MAX], root[TGC_PATH_MAX];
-    tgc_path(rc, sizeof rc, TG_PATH_BOOT_RC);
-    if (!tgc_exists(rc)) return 0;
-    if (unlink(rc) < 0) return -1;
-    tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
-    tgc_fsync_dir(root);
-    tgc_log('I', "tgd", "removed %s", TG_PATH_BOOT_RC);
+    int n3 = tgc_n3();
+    tgc_path(rc, sizeof rc, tgc_boot_rc());
+    int rc0 = 0;
+    if (tgc_exists(rc) && unlink(rc) < 0) rc0 = -1;
+    if (n3) {
+        char boot[TGC_PATH_MAX];
+        tgc_path(boot, sizeof boot, TG_N3_BOOTSTRAP);
+        if (tgc_exists(boot) && unlink(boot) < 0) rc0 = -1;
+    }
+    if (rc0 < 0) return -1;
+    if (tgc_exists(rc) || n3) {
+        tgc_path(root, sizeof root, n3 ? TG_N3_FLAT_DIR : TG_PATH_VENDOR_ROOT);
+        tgc_fsync_dir(root);
+        tgc_log('I', "tgd", "removed %s", tgc_boot_rc());
+    }
     return 0;
 }
 
 /* The second half of prepare_rc, once current points at the version (go): its rc is published,
  * or removed when it has none. The prepared copy never stays behind. */
 static int finish_rc(int go, int ready, int has_rc) {
+    if (tgc_n3()) return 0;   /* the flat boot.rc is published/removed in place by prepare_rc/remove_rc */
     char rc[TGC_PATH_MAX], tmp[TGC_PATH_MAX];
     tgc_path(rc, sizeof rc, TG_PATH_BOOT_RC);
     snprintf(tmp, sizeof tmp, "%s.new", rc);
@@ -299,6 +446,18 @@ static int finish_rc(int go, int ready, int has_rc) {
 
 /* -1 not swapped; 1 swapped, but the directory could not be synced. */
 static int swap_current(const char *dirname) {
+    if (tgc_n3()) {
+        char cur[TGC_PATH_MAX], line[128];
+        tgc_path(cur, sizeof cur, TG_N3_CURRENT);
+        if (!dirname[0]) {
+            if (unlink(cur) < 0 && errno != ENOENT) return -1;
+            return 0;
+        }
+        int n = snprintf(line, sizeof line, "%s\n", dirname);
+        if (n <= 0 || n >= (int)sizeof line) return -1;
+        if (tgc_write_atomic(cur, line, (size_t)n, 0644) < 0) return -1;
+        return 0;
+    }
     char root[TGC_PATH_MAX], tmp[TGC_PATH_MAX], cur[TGC_PATH_MAX];
     tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
     snprintf(tmp, sizeof tmp, "%s/.current.new", root);
@@ -313,19 +472,6 @@ static int swap_current(const char *dirname) {
     if (tgc_fsync_dir(root) == 0) return 0;
     tgc_log('E', "tgd", "cannot sync %s: %s", root, strerror(errno));
     return 1;
-}
-
-/* A Linux write lease is refused while *any* other open file description exists,
- * including one held only by an executable or mmap. No PID list or /proc access needed. */
-static int busy_file(const char *path, const struct stat *st, int type, struct FTW *walk) {
-    (void)walk;
-    if (type == FTW_D) return 0;
-    if (type != FTW_F || !S_ISREG(st->st_mode)) return 1;
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return 1;
-    int busy = fcntl(fd, F_SETLEASE, F_WRLCK) < 0;
-    close(fd);
-    return busy;
 }
 
 static int busy(const char *path) { return nftw(path, busy_file, 16, FTW_PHYS) != 0; }
@@ -347,12 +493,16 @@ static int version_name(const char *s) { return s[0] == 'v' && tgc_valid_token(s
 static int remove_idle(const char *root, const char *name) {
     char p[TGC_PATH_MAX];
     snprintf(p, sizeof p, "%s/%s", root, name);
-    if (busy(p)) {
+    if (busy(p) || (tgc_n3() && flat_version_busy(name))) {
         tgc_log('I', "tgd", "kept %s: cannot prove all its files are idle", name);
         return 1;
     }
     if (tgc_rm_rf(p) < 0) {
         tgc_log('E', "tgd", "cannot remove %s: %s", name, strerror(errno));
+        return -1;
+    }
+    if (tgc_n3() && flat_version_remove(name) < 0) {
+        tgc_log('E', "tgd", "cannot remove the flat files of %s: %s", name, strerror(errno));
         return -1;
     }
     tgc_log('I', "tgd", "removed %s", name);
@@ -422,6 +572,7 @@ static void move_legacy_data(void) {
 int cmd_commit(const char *stage_arg, int ram) {
     char stage[TGC_PATH_MAX], index_src[TGC_PATH_MAX], err[300];
     tgc_log_echo(0);
+    if (ram && tgc_n3()) return tgd_fail("a RAM try is not supported on the N3 Enforcing layout");
     if (lock_vendor() < 0) return tgd_fail("cannot lock /vendor: %s", strerror(errno));
     tgc_path(stage, sizeof stage, stage_arg);
     snprintf(index_src, sizeof index_src, "%s/%s", stage, TG_FILE_INDEX);
@@ -431,6 +582,11 @@ int cmd_commit(const char *stage_arg, int ram) {
 
     long long total;
     if (verify_stage(&x, stage, &total, err, sizeof err) < 0) { idx_free(&x); return tgd_fail("%s", err); }
+    /* move an older /data/vendor tree before creating the new data dirs; then ensure log/run/state
+     * exist before commit logs anything */
+    move_legacy_data();
+    char terr_early[300] = "";
+    if (tgd_tree_ensure(&x, terr_early, sizeof terr_early) != 0) tgc_log('E', "tgd", "data tree: %s", terr_early);
 
     char root[TGC_PATH_MAX], dirname[96], old[96], prev[96] = "", tmp[TGC_PATH_MAX], dst[TGC_PATH_MAX];
     idx_dirname(&x, dirname, sizeof dirname);
@@ -487,16 +643,17 @@ int cmd_commit(const char *stage_arg, int ram) {
             ram ? " to RAM" : "");
     if (vendor_rw() < 0) { idx_free(&x); vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
 
-    int fail = 0, has_rc = x.rc[0] != 0;
+    int fail = 0, has_rc = x.rc[0] != 0, n3 = tgc_n3();
     const char *what = "";
     if (!fail && vendor_dir(root, TG_TREE_VENDOR_MODE, TG_TREE_VENDOR_LABEL) < 0) { fail = 1; what = "create vendor root"; }
     int same = !fail && tgc_is_dir(dst);   /* identical content is already installed */
     if (!fail && !same) {
         if (tgc_rm_rf(tmp) < 0) {   /* an aborted commit's: never published */
             fail = 1; what = "clear temporary version";
-        } else if (write_version(&x, stage, tmp, index_src) < 0 || rename(tmp, dst) < 0) {
+        } else if (write_version(&x, stage, tmp, index_src, dirname) < 0 || rename(tmp, dst) < 0) {
             fail = 1; what = "write version";
             tgc_rm_rf(tmp);
+            if (n3) flat_version_remove(dirname);
         }
         tgc_fsync_dir(root);
     }
@@ -507,8 +664,9 @@ int cmd_commit(const char *stage_arg, int ram) {
         rc_ready = prepare_rc(has_rc ? rcsrc : NULL);
         if (rc_ready < 0) { fail = 1; what = "prepare boot rc"; }
     }
-    /* before the receipt creates the new state directory, or the old state would stay behind */
-    if (!fail) move_legacy_data();
+    if (!fail && !ram && n3 && !has_rc) {
+        if (remove_rc() < 0) { fail = 1; what = "remove boot rc"; }
+    }
     char id[33] = "";
     int receipt = fail ? -1 : new_install_id(id, dirname, prev);
     if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }
@@ -664,8 +822,9 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
 
 /* Everything but busy versions and leftovers; the root itself when nothing stays. */
 static int rm_vendor_tree(const char *root, int *left) {
+    int n3 = tgc_n3();
     char cur[TGC_PATH_MAX];
-    tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+    tgc_path(cur, sizeof cur, n3 ? TG_N3_CURRENT : TG_PATH_CURRENT);
     int fail = unlink(cur) < 0 && errno != ENOENT;
     if (prune_versions(NULL, NULL, PRUNE_VERSIONS, left) < 0) fail = 1;
     DIR *d = opendir(root);
@@ -679,6 +838,7 @@ static int rm_vendor_tree(const char *root, int *left) {
         if (tgc_rm_rf(p) < 0) fail = 1;
     }
     closedir(d);
+    if (n3 && flat_remove_all() < 0) fail = 1;
     if (!*left && rmdir(root) < 0) fail = 1;
     return fail ? -1 : 0;
 }

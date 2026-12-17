@@ -60,10 +60,14 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
     case TG_PATH_KIND_RUN: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_RUN, dir_name(m)); break;
     case TG_PATH_KIND_DATA: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_DATA, dir_name(m)); break;
     case TG_PATH_KIND_CONFIG: snprintf(abs, sizeof abs, "%s/%s.conf", TG_PATH_CONFIG, m); break;
-    case TG_PATH_KIND_FILES:
-        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", TG_PATH_CURRENT);
-        else snprintf(abs, sizeof abs, "%s/mods/%s", TG_PATH_CURRENT, m);
-        break;
+    case TG_PATH_KIND_FILES: {
+        char rel[256];
+        if (!strncmp(m, "core.", 5)) snprintf(rel, sizeof rel, "core");
+        else snprintf(rel, sizeof rel, "mods/%s", m);
+        if (tgc_file_path(rel, abs, sizeof abs) < 0) return -1;
+        snprintf(out, (size_t)outlen, "%s", abs);
+        return (int)strlen(out);
+    }
     default: return -1;
     }
     tgc_path(out, (size_t)outlen, abs);
@@ -311,9 +315,11 @@ __attribute__((constructor)) static void tg_loader_init(void) {
     snprintf(list, sizeof list, "%s", pl ? pl : "");
     tgc_log('I', "loader", "SDK %s, %d module(s) expected", TG_SDK_VERSION, g_expected);
 
-    int idx = 0;
+    int idx = 0, first = 1;
     char *save = NULL;
     for (char *p = strtok_r(list, ": ", &save); p; p = strtok_r(NULL, ": ", &save)) {
+        /* the first preload is always the loader itself (flat path on the N3) */
+        if (first) { first = 0; continue; }
         if (strstr(p, TG_FILE_LOADER)) continue;
         if (idx >= MAX_MODS) { tgc_log('E', "loader", "too many modules"); break; }
         init_module(p, idx++);

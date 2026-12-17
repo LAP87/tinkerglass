@@ -136,7 +136,11 @@ static int load_entries(entry *e, int max) {
         char *dot = strrchr(x->mod, '.');          /* mod id: the entry id before its last '.' */
         if (dot) *dot = 0;
         snprintf(x->label, sizeof x->label, "%s", field[2]);
-        snprintf(x->run, sizeof x->run, "%s/%s", g_version_dir, field[5]);
+        if (tgc_n3()) {
+            if (tgc_exec_path(field[5], x->run, sizeof x->run) < 0) x->run[0] = 0;
+        } else {
+            snprintf(x->run, sizeof x->run, "%s/%s", g_version_dir, field[5]);
+        }
     }
     fclose(f);
     return n;
@@ -392,6 +396,7 @@ static void tgd_status(char *out, size_t n) {
     char tgd[TGC_PATH_MAX];
     const char *own = getenv("TG_LINK_TGD");          /* host tests: the host build of tgd */
     if (own && *own) snprintf(tgd, sizeof tgd, "%s", own);
+    else if (tgc_n3()) { if (tgc_exec_path(TG_FILE_TGD, tgd, sizeof tgd) < 0) { out[0] = 0; return; } }
     else snprintf(tgd, sizeof tgd, "%s/%s", g_version_dir, TG_FILE_TGD);
     static __thread char buf[16384];
     char *argv[] = { tgd, "status", NULL };

@@ -54,6 +54,7 @@
     "usb_mode": "usb_mode",
     "boot_rc": "boot.rc",
     "loader": "lib/loader.so",
+    "bootstrap": "lib/bootstrap.so",
     "log": "tinkerglass.log",
     "health": "health",
     "breadcrumb": "breadcrumb",
@@ -103,6 +104,17 @@
     "link": "core/bin/tinkerglass_link",
     "link_lock": "link/link.lock",
     "app_ready": "ready"
+  },
+  "n3": {
+    "$comment": "N3 (zv300 01.00.0900) Enforcing layout: no directory or symlink can be created in /vendor and nothing there can be relabeled, so version trees live under /data/tinkerglass/versions, the current version is a regular pointer file, and executable/library payloads are mirrored as flat /vendor/tgv_<version>_<relpath> files (vendor_file: dji_services may execute_no_trans them). boot.rc and bootstrap.so are fixed flat files.",
+    "vendor_root": "/data/tinkerglass/versions",
+    "current": "/data/tinkerglass/current",
+    "boot_rc": "/vendor/tg_boot.rc",
+    "bootstrap": "/vendor/tg_bootstrap.so",
+    "flat_dir": "/vendor",
+    "flat_prefix": "tgv_",
+    "platform": "zv300",
+    "firmware": "01.00.0900"
   },
   "labels": {
     "exec": "u:object_r:dji_services_exec:s0",

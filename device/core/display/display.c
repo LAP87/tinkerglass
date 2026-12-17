@@ -81,6 +81,7 @@
 #include "tg_popup.h"
 #include "tg_request.h"
 #include "tg.h"
+#include "tgc.h"
 #include "keyfilter.h"
 #include "slide.h"
 #include "tutorial.h"
@@ -743,9 +744,8 @@ static void *g_badge_spare;   /* a bitmap a failed construction left: the retry 
 
 static void badge_load(void) {
     static char text[65536];
-    char p[300];
-    snprintf(p, sizeof p, "%s/%s", TG_PATH_CURRENT, TG_FILE_SETTINGS);
-    if (tg_status_read(p, text, sizeof text) < 0) return;
+    char p[TGC_PATH_MAX];
+    if (tgc_file_path(TG_FILE_SETTINGS, p, sizeof p) < 0 || tg_status_read(p, text, sizeof text) < 0) return;
     badge_decl decl[BADGE_SOURCES_MAX];
     g_nbsrc = badge_declarations(text, decl);
     for (int i = 0; i < g_nbsrc; i++) {

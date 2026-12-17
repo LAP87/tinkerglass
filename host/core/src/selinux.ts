@@ -30,8 +30,26 @@ export function devmemScript(fw: FirmwareInfo): string {
 /** The one sentence for goggles that stayed enforcing: the warning when they connect and the
  *  error of every operation that needs permissive. */
 export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
-  `SELinux stays enforcing: firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
-  "status, logs and the shell work, installing and starting the mods don't";
+  fw?.enforcing
+    ? `SELinux stays enforcing: firmware ${fw.version ?? "unknown"} uses the Enforcing install layout; ` +
+      "permanent installs run in dji_services, USB mode is off"
+    : `SELinux stays enforcing: firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
+      "status, logs and the shell work, installing and starting the mods don't";
+
+export type AccessOp = "install" | "start" | "rollback" | "uninstall" | "boot" | "config" | "usb" | "ram";
+
+/** Whether `op` may proceed on this connection. Old/unknown enforcing firmware still refuses;
+ *  N3 Enforcing firmware allows permanent operations through the dji_services lane. */
+export function requireAccess(dev: Device, op: AccessOp): void {
+  if (dev.permissive !== false) return;
+  const fw = dev.firmware;
+  if (!fw) throw new Error("the SELinux mode is not known: the ADB connection did not finish opening; reconnect");
+  if (!fw.enforcing) throw new Error(stayedEnforcing(fw));
+  if (op === "usb") throw new Error(`the tinkerglass USB mode is not supported on firmware ${fw.version ?? "unknown"} (SELinux stays enforcing)`);
+  if (op === "ram") throw new Error(`a RAM try needs permissive SELinux: firmware ${fw.version ?? "unknown"} stays enforcing; install permanently`);
+  if (op === "boot" && !fw.bootStart)
+    throw new Error(`boot start is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
+}
 
 /** Once per ADB connection: records the firmware and makes SELinux permissive until the next
  *  reboot; `dev.permissive` is false when the switch did not take. Both are set only once it
@@ -39,6 +57,13 @@ export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
 export async function connected(dev: Device): Promise<void> {
   const fw = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
   let permissive = (await selinuxMode(dev)) === "Permissive";
+  if (!permissive && fw.enforcing) {
+    /* N3 Enforcing: no selinux_state address / no /dev/mem switch; permanent installs use
+     * the dji_services lane instead. */
+    dev.firmware = fw;
+    dev.permissive = false;
+    return;
+  }
   if (!permissive) {
     await dev.sh(devmemScript(fw));
     permissive = (await settled(dev, "Permissive")) === "Permissive";

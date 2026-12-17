@@ -6,8 +6,9 @@ import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbConnection } from "@yume-chan/adb-daemon-webusb";
 import { ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract, type FirmwareInfo } from "#core/contract.ts";
-import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
+import { shq, parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
 import { connected } from "#core/selinux.ts";
+import { runN3ServiceCommand } from "#core/usb.ts";
 
 const filters = [{ vendorId: contract.usb.vid }];
 
@@ -178,6 +179,29 @@ export class WebAdbDevice implements Device {
       await sleep(1000);
     }
     throw last;
+  }
+
+  private svcSeq = 0;
+  /** N3 Enforcing: run a command in u:r:dji_services:s0 over the stock log-export lane (interface
+   * 4), keeping the shared USBDevice open for ADB. */
+  async privileged(command: string): Promise<ShellResult> {
+    const dir = "/data/dji";
+    await this.sh(`mkdir -p ${shq(dir)}`);
+    const id = `${Date.now().toString(36)}-${++this.svcSeq}`;
+    const script = `${dir}/.svc-${id}.sh`;
+    const out = `${dir}/.svc-${id}.out`;
+    const body = `#!/system/bin/sh\nexport TG_N3=1\n{ ${command}\n} > ${shq(out)} 2>&1\necho "__tg_rc=$?" >> ${shq(out)}\n`;
+    await this.push(script, new TextEncoder().encode(body), 0o755);
+    try {
+      const r = await runN3ServiceCommand(navigator.usb, { device: this.usb, command: `sh ${shq(script)}`, timeoutMs: 60000 });
+      if (r.error) throw new Error(`N3 service lane: ${r.error}`);
+      const cat = await this.sh(`cat ${shq(out)} 2>/dev/null || true`);
+      const text = cat.out;
+      const m = /__tg_rc=(\d+)\s*$/.exec(text);
+      return { out: m ? text.slice(0, m.index) : text, code: m ? Number(m[1]) : -1 };
+    } finally {
+      await this.sh(`rm -f ${shq(script)} ${shq(out)}`).catch(() => {});
+    }
   }
 
   async close(): Promise<void> {
