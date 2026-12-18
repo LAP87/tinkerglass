@@ -1025,10 +1025,10 @@ class App {
 
   deviceLog = async (lines = 400) => (this.g ? this.g.log(lines) : "");
 
-  /** Mods to preselect: what is installed, else the bundle's defaults. */
+  /** Mods to preselect: what is installed, else the bundle's defaults for this firmware. */
   selection(): string[] {
     const inst = (this.status?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
-    return inst.length ? inst : this.bundle ? defaultSelection(this.bundle) : [];
+    return inst.length ? inst : this.bundle ? defaultSelection(this.bundle, this.fw?.version ?? null, this.fw?.platform ?? device.platform) : [];
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and

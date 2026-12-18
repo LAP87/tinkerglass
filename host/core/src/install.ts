@@ -1,7 +1,7 @@
 // Install, update (= reinstall), "try" (RAM until reboot), uninstall.
 // The same code runs in the web app and in `tg install` / `tg dev push`.
 import type { Bundle } from "./bundle.ts";
-import { device, devPath, type FirmwareInfo } from "./contract.ts";
+import { device, devPath, n3, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
@@ -353,6 +353,8 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
 /** The only always-existing dir outside /vendor the host may write a single file to without
  *  creating directories (the ADB shell's umask is 000): the leftover tgd's copy goes there. */
 const LOCAL_TMP = "/data/local/tmp";
+/** Version trees: /vendor/tinkerglass on G3 (permissive), the /data pointer target on N3 Enforcing. */
+const versionsRoot = (dev: Device) => dev.firmware?.enforcing ? n3.vendor_root : device.paths.vendor_root;
 
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
 /** Remove N3 flat temporary/stage files after a tgd process that ran from them exited. */
@@ -406,9 +408,10 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
     const hex = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const copy = shq(`${LOCAL_TMP}/tinkerglass-tgd.${hex}`);
     try {
-      await shOk(dev, `cp ${shq(`${device.paths.vendor_root}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`);
+      await shOk(dev, `cp ${shq(`${versionsRoot(dev)}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`);
       r = await tgdOk(dev, args, copy);
     } finally {
+      await cleanupN3Temps(dev).catch(() => {});
       await removeLocalTmp(dev);   // the copy too
     }
     left = (await versionDirs(dev)).length;   // older tgds report no `left`
@@ -425,7 +428,7 @@ async function removeLocalTmp(dev: Device): Promise<void> {
 
 /** The version dirs on /vendor and whether each still has an executable tgd. */
 async function versionDirs(dev: Device): Promise<{ name: string; tgd: boolean }[]> {
-  const r = await dev.sh(`for d in ${shq(device.paths.vendor_root)}/v*; do [ -d "$d" ] && { [ -x "$d"/${shq(device.files.tgd)} ] && echo "x \${d##*/}" || echo "- \${d##*/}"; }; done`);
+  const r = await dev.sh(`for d in ${shq(versionsRoot(dev))}/v*; do [ -d "$d" ] && { [ -x "$d"/${shq(device.files.tgd)} ] && echo "x \${d##*/}" || echo "- \${d##*/}"; }; done`);
   return r.out.split("\n").map((l) => /^([x-]) (v[A-Za-z0-9._+-]+)$/.exec(l)).filter((m) => !!m).map((m) => ({ name: m[2], tgd: m[1] === "x" }));
 }
 

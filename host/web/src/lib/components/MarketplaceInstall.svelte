@@ -359,16 +359,18 @@
                 ? "End try and install this plan"
                 : "Install this plan"}
           </button>{/if}
-        <button
-          onclick={() => apply(true)}
-          disabled={busy ||
-            adding ||
-            !!app.busy ||
-            !!app.legacy?.running ||
-            !fitsRamInstall(preview.prepared.plan)}
-        >
-          Try until restart
-        </button>
+        {#if app.fw?.enforcing !== true}
+          <button
+            onclick={() => apply(true)}
+            disabled={busy ||
+              adding ||
+              !!app.busy ||
+              !!app.legacy?.running ||
+              !fitsRamInstall(preview.prepared.plan)}
+          >
+            Try until restart
+          </button>
+        {/if}
         <button
           class="ghost"
           onclick={() => {
