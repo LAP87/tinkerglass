@@ -363,6 +363,16 @@ async function cleanupN3Temps(dev: Device): Promise<void> {
   await dev.sh("sync; mount -o remount,ro /vendor 2>&1 || true").catch(() => {});
 }
 
+/** Swap back to the previous kept version (N3: clean the temporary flat tgd afterward). */
+export async function rollback(dev: Device): Promise<Record<string, unknown>> {
+  requireAccess(dev, "rollback");
+  try {
+    return await tgdOk(dev, "rollback");
+  } finally {
+    await cleanupN3Temps(dev).catch(() => {});
+  }
+}
+
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
   requireAccess(dev, "uninstall");
   const args = `uninstall${purge ? " --purge" : ""}`;

@@ -126,3 +126,40 @@ test("N3 Enforcing install/start/boot/uninstall uses the flat layout and the pri
   assert.ok(!readdirSync(join(dev.root, "vendor")).some((f) => f.startsWith("tgv_") || f.startsWith("tg_")), "flat vendor files removed");
   assert.ok(!existsSync(join(dev.root, "data/tinkerglass/current")));
 });
+
+test("N3 Enforcing unhealthy update rolls back to the previous flat version", async () => {
+  const dev = n3Device();
+  await connected(dev);
+  const first = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fwN3, target: "vendor", log: quiet });
+  assert.equal(first.ok, true, first.error);
+  const firstDir = first.plan.dir;
+  writeFileSync(join(dev.root, "ui.mode"), "silent");
+  const res = await install(dev, await bundle("0.2.0"), { mods: [], bootStart: false }, { firmware: fwN3, target: "vendor", log: quiet, healthTimeoutMs: 4000 });
+  assert.equal(res.ok, false);
+  assert.equal(res.rolledBack, true, res.error);
+  assert.equal(readFileSync(join(dev.root, "data/tinkerglass/current"), "utf8").trim(), firstDir);
+  const s = await status(dev);
+  assert.equal(s?.dir, firstDir);
+  assert.deepEqual(s?.other_versions, [], "the failed new version and its flat mirrors are gone");
+  const flat = readdirSync(join(dev.root, "vendor")).filter((f) => f.startsWith("tgv_"));
+  assert.ok(flat.length > 0 && flat.every((f) => !f.includes("v0.3.0-") && f.includes(firstDir)), flat.join(","));
+  rmSync(join(dev.root, "ui.mode"), { force: true });
+  assert.equal((await startSession(dev, { log: quiet })).ok, true);
+});
+
+test("N3 uninstall keeps a foreign upgrade_test boot trigger untouched", async () => {
+  const dev = n3Device();
+  await connected(dev);
+  const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fwN3, target: "vendor", log: quiet });
+  assert.equal(res.ok, true, res.error);
+  const dir = join(dev.root, "cache/upgrade_test");
+  mkdirSync(dir, { recursive: true });
+  const cmd = "/system/bin/sh /data/raven/cache_boot.sh # upgrade_test";
+  writeFileSync(join(dir, "upgrade_info"), `upgrade_tag:client_saved_cmd_size\nvalue:0x${cmd.length.toString(16)}\n`);
+  writeFileSync(join(dir, "UP_INFO_BLK_UP_TEST_SAVED_CMD"), cmd);
+  const removed = await uninstall(dev, true, quiet);
+  assert.equal(removed.left, 0);
+  assert.equal(readFileSync(join(dir, "UP_INFO_BLK_UP_TEST_SAVED_CMD"), "utf8"), cmd);
+  assert.match(readFileSync(join(dir, "upgrade_info"), "utf8"), /client_saved_cmd_size/);
+  assert.equal(await status(dev), null);
+});

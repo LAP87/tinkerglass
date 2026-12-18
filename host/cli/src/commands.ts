@@ -10,7 +10,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, rollback as rollbackInstall, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
@@ -561,8 +561,7 @@ register("rollback", {
   usage: "tg rollback",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    requireAccess(dev, "rollback");
-    const r = await tgdOk(dev, "rollback");
+    const r = await rollbackInstall(dev);
     out(`rolled back to ${r.current}; removed ${r.removed}; running mods are unchanged`, r);
     return 0;
   },
