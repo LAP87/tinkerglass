@@ -435,7 +435,9 @@ static int remove_rc(void) {
 /* The second half of prepare_rc, once current points at the version (go): its rc is published,
  * or removed when it has none. The prepared copy never stays behind. */
 static int finish_rc(int go, int ready, int has_rc) {
-    if (tgc_n3()) return 0;   /* the flat boot.rc is published/removed in place by prepare_rc/remove_rc */
+    /* On N3 prepare_rc publishes the flat boot.rc in place; a version without one removes the
+     * flat rc (and the bootstrap) once current points at it, like the G3 temp+rename path. */
+    if (tgc_n3()) return go && !has_rc ? remove_rc() : 0;
     char rc[TGC_PATH_MAX], tmp[TGC_PATH_MAX];
     tgc_path(rc, sizeof rc, TG_PATH_BOOT_RC);
     snprintf(tmp, sizeof tmp, "%s.new", rc);
@@ -663,9 +665,6 @@ int cmd_commit(const char *stage_arg, int ram) {
         snprintf(rcsrc, sizeof rcsrc, "%s/%s", dst, x.rc);
         rc_ready = prepare_rc(has_rc ? rcsrc : NULL);
         if (rc_ready < 0) { fail = 1; what = "prepare boot rc"; }
-    }
-    if (!fail && !ram && n3 && !has_rc) {
-        if (remove_rc() < 0) { fail = 1; what = "remove boot rc"; }
     }
     char id[33] = "";
     int receipt = fail ? -1 : new_install_id(id, dirname, prev);

@@ -147,6 +147,21 @@ test("N3 Enforcing unhealthy update rolls back to the previous flat version", as
   assert.equal((await startSession(dev, { log: quiet })).ok, true);
 });
 
+test("N3 uninstall removes our boot trigger without a separate boot off", async () => {
+  const dev = n3Device();
+  await connected(dev);
+  const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: true }, { firmware: fwN3, target: "vendor", log: quiet });
+  assert.equal(res.ok, true, res.error);
+  const dir = join(dev.root, "cache/upgrade_test");
+  assert.ok(existsSync(join(dir, "UP_INFO_BLK_UP_TEST_SAVED_CMD")), "boot trigger planted");
+  const removed = await uninstall(dev, false, quiet);
+  assert.equal(removed.left, 0);
+  assert.equal(existsSync(join(dir, "UP_INFO_BLK_UP_TEST_SAVED_CMD")), false, "boot trigger removed for another custom OS");
+  const info = existsSync(join(dir, "upgrade_info")) ? readFileSync(join(dir, "upgrade_info"), "utf8") : "";
+  assert.doesNotMatch(info, /client_saved_cmd_size/, "trigger tag removed");
+  assert.equal(await status(dev), null);
+});
+
 test("N3 uninstall keeps a foreign upgrade_test boot trigger untouched", async () => {
   const dev = n3Device();
   await connected(dev);
