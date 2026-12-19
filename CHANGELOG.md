@@ -9,7 +9,10 @@ Newest first.
 ### Added
 
 - Host: a rooted DJI Goggles 2 (`zv900`) connects read-only: `tg doctor`, `tg status` and the web app identify the model, map `ro.dji.build.version` to the formal firmware version, and show the SELinux/stock UI state without changing the goggles; installs and sessions remain refused. Web app connects show a dedicated Goggles 2 recognition screen.
+- Host: the Goggles 2 contract maps all public ZV900 Android builds to their formal firmware versions (`10.00.81.84` → `01.12.0000`, etc.) and carries its build-scoped SELinux switch (`0x12c85b4`: read enforce 1, write permissive 0); host-tested only, the read-only G2 connection does not write it.
 - Host: `tg adb` and the web app can prepare root ADB on DJI Goggles 2 (`zv900`) V01.05 in stock USB mode: they recognize the G2 DUML identity, gate on build field 70, create `/data/enable_uvc` through the Wi-Fi network name, restore and confirm the original name, and ask for a power-cycle. Newer G2 firmware is refused before any write.
+- Sounds: interposes `audio_play` for the WAV-based Goggles 2 UI, so Off with Apply to all sounds on mutes every WAV (clicks, warnings and the inactivity warning); with Apply to all sounds off only the click WAVs are muted. The audio muting path activates even when DJI's buzzer API is absent, while worker threads and previews stay with the buzzer API.
+- Runtime: `TG_CURRENT_DIR` overrides the contract's current version directory for a data-only layout; unset keeps `/vendor/tinkerglass/current`. The loader and core modules use it for files, menu/settings and fonts, and apps launched from `core.menu` inherit it.
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
 
 ### Changed
