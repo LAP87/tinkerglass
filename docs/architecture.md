@@ -682,6 +682,15 @@ never silent. Nothing in `dji_glasses` calls libapp_util's direct-PWM helpers
 (`gs_buzzer_warning`, `gs_buzzer_BatWarning`, `gs_buzzer_pairing*`); every sound comes through
 `buzzer_play`.
 
+Goggles 2's UI takes another path: it plays WAV files in `/system/etc/audio` through
+`audio_play(type, wav, sync, …)` in `libapp_util.so` (the inactivity warning is
+`23-WarnDeepSleep.wav`) and has no `buzzer.json` for the buzzer sets. `sounds` also interposes
+`audio_play`: under Off it returns success without calling DJI's audio manager — every WAV when
+Apply to all sounds is on, only the click WAVs when it is off; other choices and the volume
+pass the WAV path through untouched. The audio muting path activates even when the buzzer API
+is absent; the worker thread and previews exist only with the buzzer API. The audio service's
+boot chime (`AudioService::PlayBootMusic`) is separate and is not part of this mod.
+
 ### Remote access (people and agents)
 
 `tg dev snap` (screenshot of the GUI plane, scale 1/2/4) and `tg dev key` (evdev taps from the
