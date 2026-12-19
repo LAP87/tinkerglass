@@ -22,6 +22,9 @@
 char *tgc_path(char *out, size_t n, const char *abs);
 /* tgc_path of "<dir>/<name>" */
 char *tgc_join(char *out, size_t n, const char *dir, const char *name);
+/* The installed version's directory: TG_CURRENT_DIR when set and non-empty (data-only
+ * layouts), else the contract's TG_PATH_CURRENT. Cached after the first call. */
+const char *tgc_current_dir(void);
 
 int tgc_exists(const char *path);          /* real path */
 int tgc_is_dir(const char *path);

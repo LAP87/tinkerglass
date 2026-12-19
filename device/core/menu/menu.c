@@ -47,6 +47,7 @@
 #include <unistd.h>
 
 #include "tg.h"
+#include "tgc.h"
 #include "tg_request.h"
 
 TG_MOD("core.menu");
@@ -161,8 +162,8 @@ static int add_menu_line(char *line) {
     s->priority = atoi(field[1]);
     snprintf(s->label, sizeof s->label, "%s", field[2]);
     snprintf(s->subtitle, sizeof s->subtitle, "%s", field[3]);
-    if (field[4][0]) snprintf(s->icon, sizeof s->icon, "%s/%s", TG_PATH_CURRENT, field[4]);
-    snprintf(s->run, sizeof s->run, "%s/%s", TG_PATH_CURRENT, field[5]);
+    if (field[4][0]) snprintf(s->icon, sizeof s->icon, "%s/%s", tgc_current_dir(), field[4]);
+    snprintf(s->run, sizeof s->run, "%s/%s", tgc_current_dir(), field[5]);
     /* mod id: the part of the entry id before the last '.' */
     snprintf(s->mod, sizeof s->mod, "%s", field[0]);
     char *dot = strrchr(s->mod, '.');
@@ -178,8 +179,8 @@ static int add_menu_line(char *line) {
 
 /* Parse the generated menu file. Malformed lines are skipped and logged. */
 static void load_menu_file(void) {
-    char path[300];
-    snprintf(path, sizeof path, "%s/%s", TG_PATH_CURRENT, TG_FILE_MENU);
+    char path[TGC_PATH_MAX];
+    tgc_join(path, sizeof path, tgc_current_dir(), TG_FILE_MENU);
     FILE *f = fopen(path, "re");
     if (!f) return;
     char line[1024];
@@ -201,7 +202,7 @@ static int in_more_menu(const slot_t *s) {
 
 /* ---- launching apps ------------------------------------------------------- */
 
-/* Environment for apps: ours minus LD_PRELOAD and TG_*, built once. */
+/* Environment for apps: ours minus LD_PRELOAD and TG_* (TG_CURRENT_DIR excepted), built once. */
 static void build_app_env(void) {
     extern char **environ;
     int n = 0;
@@ -210,7 +211,8 @@ static void build_app_env(void) {
     if (!g_app_env) return;
     int k = 0;
     for (int i = 0; i < n; i++)
-        if (strncmp(environ[i], "LD_PRELOAD=", 11) && strncmp(environ[i], "TG_", 3)) g_app_env[k++] = environ[i];
+        if (strncmp(environ[i], "LD_PRELOAD=", 11) &&
+            (strncmp(environ[i], "TG_", 3) || !strncmp(environ[i], "TG_CURRENT_DIR=", 15))) g_app_env[k++] = environ[i];
 }
 
 /* by: "menu" for a tap, "request" for a launch request; the app reads it as TG_LAUNCHED_BY */

@@ -6,6 +6,7 @@
  *   put <line>    a writer's request
  *   from <writer> <line>   that writer's request (the console is "settings", its key core.display's "display")
  *   race <line>   a writer's request, left while the next take reads one
+ *   load          read the menu file for TG_CURRENT_DIR; "loaded <n>" and each id, icon, run
  *   take          one turn of the worker; "taken"
  *   stale         what the UI's start does: drop all there is, unread; "taken"
  * SPDX-License-Identifier: AGPL-3.0-or-later */
@@ -90,6 +91,12 @@ int main(int argc, char **argv) {
             *rest++ = 0;
             put_from(writer, rest);
         } else if (!strncmp(line, "race ", 5)) snprintf(g_race, sizeof g_race, "%s", line + 5);
+        else if (!strcmp(line, "load")) {
+            load_menu_file();
+            printf("loaded %d\n", g_nslots);
+            for (int i = 0; i < g_nslots; i++)
+                printf("%s\t%s\t%s\n", g_slots[i].id, g_slots[i].icon, g_slots[i].run);
+        }
         else if (!strcmp(line, "take") || !strcmp(line, "stale")) {
             if (!strcmp(line, "take")) take_requests();
             else tg_request_drop(g_launch);

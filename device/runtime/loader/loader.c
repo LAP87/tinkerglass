@@ -61,8 +61,8 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
     case TG_PATH_KIND_DATA: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_DATA, dir_name(m)); break;
     case TG_PATH_KIND_CONFIG: snprintf(abs, sizeof abs, "%s/%s.conf", TG_PATH_CONFIG, m); break;
     case TG_PATH_KIND_FILES:
-        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", TG_PATH_CURRENT);
-        else snprintf(abs, sizeof abs, "%s/mods/%s", TG_PATH_CURRENT, m);
+        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", tgc_current_dir());
+        else snprintf(abs, sizeof abs, "%s/mods/%s", tgc_current_dir(), m);
         break;
     default: return -1;
     }
