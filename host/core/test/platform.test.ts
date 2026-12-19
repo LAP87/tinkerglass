@@ -1,8 +1,8 @@
 // Model detection and the refusal of models this build cannot install or run (Goggles 2, zv900).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { device, firmwareInfo, platformFirmwareInfo, platformFromProduct, platformInfo } from "../src/contract.ts";
-import { connected, requireSupportedPlatform } from "../src/selinux.ts";
+import { device, firmwareInfo, g2FirmwareInfoFromBuild, g2Root, platformFirmwareInfo, platformFromProduct, platformInfo } from "../src/contract.ts";
+import { connected, g2DevmemScript, g2SelinuxSwitch, requireSupportedPlatform } from "../src/selinux.ts";
 import { install, reloadSession, setBootMode, setConfig, setSafeMode, startSession, uninstall, writeData } from "../src/install.ts";
 import type { Device } from "../src/device.ts";
 
@@ -80,4 +80,42 @@ test("every install or session step refuses Goggles 2 before talking to the devi
   await assert.rejects(setConfig(dev, "background", { enabled: "0" }), why);
   await assert.rejects(writeData(dev, "background", "image", new Uint8Array()), why);
   assert.equal(dev.commands.length, before, "no command reached the goggles");
+});
+
+test("Goggles 2 SELinux switch is scoped to build 10.00.81.84 and reads the enforce word first", async () => {
+  const cfg = g2Root.selinux.builds["10.00.81.84"];
+  assert.deepEqual(cfg, { address: "0x12c85b4", width: 32, enforce: 1, permissive: 0 });
+  const script = g2DevmemScript(cfg);
+  assert.match(script, /devmem 0x12c85b4 32/);
+  assert.match(script, /\[ "\$N" -eq 1 \].*devmem 0x12c85b4 32 0/);
+  assert.equal(g2Root.selinux.builds["10.00.81.97"], undefined);
+  assert.throws(() => g2DevmemScript({ ...cfg, width: 8 }), /bad Goggles 2 SELinux switch/);
+
+  const fw = g2FirmwareInfoFromBuild("10.00.81.84");
+  assert.equal(fw.build, "10.00.81.84");
+  assert.equal(fw.version, "01.12.0000");
+  assert.equal(g2FirmwareInfoFromBuild("10.00.81.84|display").build, "10.00.81.84");
+  assert.equal(g2FirmwareInfoFromBuild("10.00.81.97").version, "01.14.0000");
+  assert.equal(g2FirmwareInfoFromBuild("10.00.99.99").version, null);
+  const commands: string[] = [];
+  let mode = "getenforce: Permission denied";
+  const dev: Device = {
+    label: "g2",
+    async sh(cmd) {
+      commands.push(cmd);
+      if (cmd.startsWith("getenforce")) return { out: `${mode}\n`, code: 0 };
+      if (cmd.includes("devmem 0x12c85b4 32")) { mode = "Permissive"; return { out: "", code: 0 }; }
+      return { out: "unexpected\n", code: 1 };
+    },
+    async push() {},
+    async pull() { return new Uint8Array(); },
+  };
+  assert.equal(await g2SelinuxSwitch(dev, fw), "Permissive");
+  assert.ok(commands.some((c) => /devmem 0x12c85b4 32 2>/.test(c)));
+  assert.equal(commands.filter((c) => c.includes("devmem")).length, 1);
+
+  const unknown = g2FirmwareInfoFromBuild("10.00.81.97");
+  const other = { ...dev, async sh(cmd: string) { commands.push(cmd); return { out: "getenforce: Permission denied\n", code: 0 }; } };
+  assert.equal(await g2SelinuxSwitch(other, unknown), "unknown");
+  assert.ok(!commands.slice(commands.length - 3).some((c) => c.includes("devmem")));
 });

@@ -27,6 +27,26 @@ export function devmemScript(fw: FirmwareInfo): string {
     `case "$V" in ${firmware.selinux_signature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`;
 }
 
+/** Goggles 2: write the 32-bit selinux_enforcing word only after reading the expected
+ *  enforcing value on a build the contract knows; any other value or build is left alone. */
+export function g2DevmemScript(cfg: { address: string; width: number; enforce: number; permissive: number }): string {
+  if (!/^0x[0-9a-f]+$/i.test(cfg.address) || cfg.width !== 32)
+    throw new Error(`bad Goggles 2 SELinux switch in the contract: ${cfg.address}/${cfg.width}`);
+  return `B=busybox; command -v "$B" >/dev/null 2>&1 || B=/sbin/busybox; ` +
+    `V=$($B devmem ${cfg.address} 32 2>/dev/null) || exit 1; ` +
+    `N=$(($V)) 2>/dev/null || exit 2; [ "$N" -eq ${cfg.enforce} ] || exit 2; ` +
+    `$B devmem ${cfg.address} 32 ${cfg.permissive}`;
+}
+
+export async function g2SelinuxSwitch(dev: Device, fw: FirmwareInfo): Promise<SelinuxMode> {
+  if (fw.platform !== g2Root.platform) return "unknown";
+  if ((await selinuxMode(dev)) === "Permissive") return "Permissive";
+  const cfg = fw.build ? g2Root.selinux.builds[fw.build] : undefined;
+  if (!cfg) return "unknown";
+  await dev.sh(g2DevmemScript(cfg));
+  return settled(dev, "Permissive");
+}
+
 /** The one sentence for a model this build does not support, before any device change. */
 export const platformUnsupported = (fw: FirmwareInfo): string => {
   const target = platformInfo(contract.platform);

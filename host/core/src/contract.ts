@@ -25,6 +25,9 @@ export interface G2RootInfo {
   };
   builds: Record<string, { version: string; build: string; root: boolean }>;
   android_builds: Record<string, string>;
+  selinux: {
+    builds: Record<string, { address: string; width: number; enforce: number; permissive: number }>;
+  };
   steps: { name: string; pause_ms: number }[];
   restore_pause_ms: number;
   window_ms: number;
@@ -75,12 +78,14 @@ export interface FirmwareInfo {
   /** model reported by the goggles (ro.product.device); device.json's platform when not reported */
   platform: string;
   platformName: string;
+  /** ro.dji.build.version (before the display-id separator) when it was read */
+  build?: string | null;
   /** whether this build can install and run its runtime on that model */
   platformSupported: boolean;
 }
 
 export function firmwareInfo(version: string | null): FirmwareInfo {
-  const fw = firmware.firmware as Record<string, { status: string; boot_start?: boolean; boot_start_note?: string }>;
+  const fw = firmware.firmware as Record<string, { status: string; build?: string; boot_start?: boolean; boot_start_note?: string }>;
   const e = version ? fw[version] : undefined;
   const model = platformInfo(device.platform)!;
   // the kernel and DUML values are one set for every firmware
@@ -88,7 +93,7 @@ export function firmwareInfo(version: string | null): FirmwareInfo {
     version, status: e ? (e.status === "supported" ? "supported" : "untested") : "unknown", latest: firmware.latest,
     adbCmdId: firmware.adb_cmd_id, selinuxState: firmware.selinux_state, selinuxEnforceOffset: firmware.selinux_enforce_offset,
     bootStart: e?.boot_start === true, bootStartNote: e ? e.boot_start_note : "untested firmware",
-    platform: model.id, platformName: model.name, platformSupported: true,
+    platform: model.id, platformName: model.name, build: e?.build ?? null, platformSupported: true,
   };
 }
 
@@ -126,6 +131,7 @@ export function g2FirmwareInfoFromBuild(build: string): FirmwareInfo {
     ...g2FirmwareInfo(null),
     version,
     status: version ? "untested" : "unknown",
+    build: head || null,
   };
 }
 

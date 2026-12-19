@@ -48,6 +48,12 @@
       "10.00.81.97": "01.14.0000",
       "10.00.81.98": "01.15.0000"
     },
+    "$comment_selinux": "SELinux enforcement on Goggles 2 is a 32-bit kernel word (selinux_enforcing), not the selinux_state byte layout of Goggles 3. The root shell reads it first: only the value enforce (1) is written to permissive (0); an unknown build or another word is left alone. Address reported for build 10.00.81.84 by 350d/OpenG2.",
+    "selinux": {
+      "builds": {
+        "10.00.81.84": { "address": "0x12c85b4", "width": 32, "enforce": 1, "permissive": 0 }
+      }
+    },
     "steps": [
       { "name": "'\ntouch /data/enable_uvc\n'", "pause_ms": 500 },
       { "name": "'\nsync\n'", "pause_ms": 400 }
