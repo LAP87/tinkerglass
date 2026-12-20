@@ -22,6 +22,8 @@ export interface InstalledMods {
   dir: string;
   version: string;
   ram?: boolean;
+  /** root the version dir lives under: /vendor/tinkerglass on Goggles 3, /data/tinkerglass on Goggles 2 */
+  rootBase?: string;
   mods: InstalledMod[];
 }
 
@@ -226,7 +228,7 @@ export async function readInstalledModsFrom(
     mods.push({ id: mod.id, version: mod.version, release: { identity, manifest, files: releaseFiles, ...(panel ? { panel } : {}) } });
   }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  return { dir: current.dir, version: current.version, ram: !!current.ram, mods };
+  return { dir: current.dir, version: current.version, ram: !!current.ram, rootBase, mods };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */
@@ -241,7 +243,8 @@ export async function readInstalledPanel(
   if (!manifest || !panel) throw new Error("installed panel is unavailable; reinstall the mod");
   if (mod.release?.panel && !mod.release.panel.stored)
     throw new Error("panel is not stored on the goggles; reinstall the mod");
-  const root = `${device.paths.vendor_root}/${snapshot.dir}/mods/${mod.id}/${device.files.mod_panel}`;
+  const rootBase = snapshot.rootBase ?? device.paths.vendor_root;
+  const root = `${rootBase}/${snapshot.dir}/mods/${mod.id}/${device.files.mod_panel}`;
   const files = new Map<string, Uint8Array>();
   let total = 0;
   for (const file of panel.files) {
@@ -263,7 +266,8 @@ export async function readInstalledLocalMod(
 ): Promise<LocalModRelease> {
   if (!mod.local) throw new Error(`no local release for ${mod.id}`);
   const { meta, sha256 } = mod.local;
-  const root = `${device.paths.vendor_root}/${snapshot.dir}`;
+  const rootBase = snapshot.rootBase ?? device.paths.vendor_root;
+  const root = `${rootBase}/${snapshot.dir}`;
   const fileData = new Map<string, Uint8Array>();
   const panelData = new Map<string, Uint8Array>();
   const imageData = new Map<string, Uint8Array>();

@@ -116,7 +116,8 @@
           const entry = installedPanelAsset(mod.id, mod.local?.meta.files ?? mod.release?.files ?? [], path);
           if (entry) {
             const goggles = current();
-            const fullPath = `${device.paths.vendor_root}/${snapshot.dir}/${entry.path}`;
+            const rootBase = snapshot.rootBase ?? device.paths.vendor_root;
+            const fullPath = `${rootBase}/${snapshot.dir}/${entry.path}`;
             const bytes = app.link && goggles.via === "link"
               ? await app.link.readWhole(fullPath, entry.size + 1)
               : await goggles.readFile(fullPath, entry.size + 1);

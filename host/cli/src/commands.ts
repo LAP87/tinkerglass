@@ -692,7 +692,7 @@ register(`${DEV}open`, {
   usage: "tg dev open <entry|mod> [--args=\"...\"] [--snap=file.png] [--scale=1|2|4] [--ui]",
   run: async (a, out) => {
     const name = a.pos[0];
-    if (!name) throw new Error("usage: tg dev open <entry|mod> (see the menu file: tg dev shell cat /vendor/tinkerglass/current/menu)");
+    if (!name) throw new Error("usage: tg dev open <entry|mod> (see the menu file under the installed current directory: tg dev shell cat /vendor/tinkerglass/current/menu on Goggles 3, /data/tinkerglass/current/menu on Goggles 2)");
     const dev = await connectDevice(serial(a));
     await launchApp(dev, name, (flagStr(a, "args") ?? "").split(/\s+/).filter(Boolean));
     const snap = flagStr(a, "snap");

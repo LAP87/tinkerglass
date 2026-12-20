@@ -10,7 +10,7 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
+import { device, firmwareFromBuild, firmwareInfo, versionRoot, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#core/tgd.ts";
@@ -634,7 +634,7 @@ class App {
       if (!bytes) throw new Error(`installed file missing: ${path}`);
       if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
       return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    });
+    }, versionRoot(this.fw));
     if (dev) return readInstalledMods(dev);
     throw new Error("installed metadata is unavailable");
   }

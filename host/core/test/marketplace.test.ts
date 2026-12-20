@@ -336,11 +336,11 @@ test("remote panels are indexed, read offline and rejected when incomplete or co
   const release = { source, tag: "v1.0.0", releaseId: 1, assetId: 2, digest: await sha256Hex(archive),
     archive, mod: await readModRelease(archive, "v1.0.0") };
   const composed = await composeMods(bundle([]), [release]);
-  const diskSnapshot = async (removed: string[] = []) => {
+  const diskSnapshot = async (removed: string[] = [], rootBase = device.paths.vendor_root) => {
     const altered: Bundle = { ...composed, meta: { ...composed.meta, mods: composed.meta.mods.map((m) =>
       ({ ...m, files: m.files.filter((file) => !removed.includes(file.path)) })) } };
     const plan = await makePlan(altered, { mods: ["alpha"], bootStart: false }, null);
-    const root = `/vendor/tinkerglass/${plan.dir}`;
+    const root = `${rootBase}/${plan.dir}`;
     const disk = new Map(plan.files.map((file) => [`${root}/${file.path}`, file.data]));
     disk.set(`${root}/index`, strToU8(plan.index));
     const status = { installed: true, dir: plan.dir, version: plan.version,
@@ -350,17 +350,25 @@ test("remote panels are indexed, read offline and rejected when incomplete or co
       const bytes = disk.get(file);
       if (!bytes) throw new Error(`missing ${file}`);
       return new TextDecoder().decode(bytes);
-    });
+    }, rootBase);
     return { disk, root, snapshot };
   };
   const normal = await diskSnapshot();
   const installed = await normal.snapshot();
   assert.ok(installed?.mods[0].release?.panel?.stored);
+  assert.equal(installed.rootBase, device.paths.vendor_root);
   const panel = await readInstalledPanel(installed, installed.mods[0], async (file) => normal.disk.get(file) ?? null);
   assert.deepEqual(panel.files.get("index.html"), html);
   assert.deepEqual(panel.files.get("assets/a.js"), asset);
   normal.disk.set(`${normal.root}/mods/alpha/panel/index.html`, strToU8("tampered"));
   await assert.rejects(readInstalledPanel(installed, installed.mods[0], async (file) => normal.disk.get(file) ?? null), /hash mismatch/);
+  // Goggles 2 keeps the same version tree under /data/tinkerglass; panels and local mods resolve there too.
+  const data = await diskSnapshot([], device.paths.data_root);
+  const dataInstalled = await data.snapshot();
+  assert.equal(dataInstalled?.rootBase, device.paths.data_root);
+  const dataPanel = await readInstalledPanel(dataInstalled!, dataInstalled!.mods[0], async (file) => data.disk.get(file) ?? null);
+  assert.deepEqual(dataPanel.files.get("index.html"), html);
+  assert.deepEqual(dataPanel.files.get("assets/a.js"), asset);
   const legacy = await diskSnapshot(["mods/alpha/panel/index.html", "mods/alpha/panel/assets/a.js"]);
   const old = await legacy.snapshot();
   assert.ok(old?.mods[0].release?.panel && !old.mods[0].release.panel.stored);
