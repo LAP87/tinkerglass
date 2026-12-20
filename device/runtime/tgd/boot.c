@@ -94,7 +94,7 @@ static const char *build_data_payload(void) {
                           permissive[] = TG_G2_SELINUX_PERMISSIVE;
     size_t n = 0;
     if (pay_add(g_data_payload, sizeof g_data_payload, &n,
-                ": > /tmp/boot_music_play_done; : > /cache/mute_sound; "
+                "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; "
                 "B=$(/system/bin/getprop ro.dji.build.version); case \"$B\" in ") < 0) goto bad;
     for (int i = 0; i < TG_G2_SELINUX_BUILD_COUNT; i++) {
         if (pay_add_case_lit(g_data_payload, sizeof g_data_payload, &n, builds[i]) < 0 ||
@@ -108,9 +108,16 @@ static const char *build_data_payload(void) {
                     (unsigned)addrs[i], (unsigned)enforce[i], (unsigned)addrs[i], (unsigned)permissive[i]) < 0)
             goto bad;
         if (pay_add(g_data_payload, sizeof g_data_payload, &n,
+                    "{ /system/bin/setprop " TG_INIT_AUDIO_SERVICE_PROPERTY " 0; "
+                    "( : > " TG_PATH_BOOT_MUSIC_MARKER " ) 2>/dev/null; "
+                    "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; "
                     "TG_LAYOUT=data TG_CURRENT_DIR=" TG_PATH_DATA_CURRENT " " TG_PATH_DATA_CURRENT "/"
-                    TG_FILE_TGD " boot; elif [ \"$N\" -eq %u ]; then TG_LAYOUT=data TG_CURRENT_DIR="
-                    TG_PATH_DATA_CURRENT " " TG_PATH_DATA_CURRENT "/" TG_FILE_TGD " boot; fi;; ",
+                    TG_FILE_TGD " boot; }; elif [ \"$N\" -eq %u ]; then "
+                    "{ /system/bin/setprop " TG_INIT_AUDIO_SERVICE_PROPERTY " 0; "
+                    "( : > " TG_PATH_BOOT_MUSIC_MARKER " ) 2>/dev/null; "
+                    "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; "
+                    "TG_LAYOUT=data TG_CURRENT_DIR=" TG_PATH_DATA_CURRENT " " TG_PATH_DATA_CURRENT "/"
+                    TG_FILE_TGD " boot; }; fi;; ",
                     (unsigned)permissive[i]) < 0)
             goto bad;
     }

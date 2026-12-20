@@ -51,7 +51,9 @@
     "radio_firmware_set": "/vendor/modem_firmware/sparrow2/za530_pro",
     "radio_calibration": "/cali/sdr/nvram",
     "usb_sysfs": "/sys/bus/usb/devices",
-    "usb_nodes": "/dev/bus/usb"
+    "usb_nodes": "/dev/bus/usb",
+    "boot_music_marker": "/tmp/boot_music_play_done",
+    "mute_sound": "/cache/mute_sound"
   },
   "files": {
     "index": "index",
@@ -168,7 +170,8 @@
     "build_properties": [
       "ro.dji.build.version",
       "ro.build.display.id"
-    ]
+    ],
+    "audio_service_property": "dji.audio_service"
   },
   "limits": {
     "log_bytes": 262144,

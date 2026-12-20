@@ -124,7 +124,8 @@ describe("data layout", () => {
     const { tag, block } = triggerFiles(r);
     assert.ok(Buffer.byteLength(block) < 4096);
     assert.ok(!block.includes("\n"));
-    assert.match(block, /^: > \/tmp\/boot_music_play_done; : > \/cache\/mute_sound; /);
+    assert.match(block, /^\( : > \/cache\/mute_sound \) 2>\/dev\/null; B=\$\(\/system\/bin\/getprop ro\.dji\.build\.version\)/);
+    assert.match(block, /\{ \/system\/bin\/setprop dji\.audio_service 0; \( : > \/tmp\/boot_music_play_done \) 2>\/dev\/null; \( : > \/cache\/mute_sound \) 2>\/dev\/null; TG_LAYOUT=data/);
     assert.match(block, /\/system\/bin\/getprop ro\.dji\.build\.version/);
     assert.match(block, /10\.00\.81\.84/);
     assert.ok(block.includes("10.00.81.84\\|*"), "accepts build|*");

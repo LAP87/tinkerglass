@@ -77,10 +77,11 @@ version directory). The G2 boot hook is the `/cache/upgrade_test` saved command 
 `ro.dji.build.version` and the build's `selinux_enforcing` word in `contract/firmware.json`, it
 switches 1 -> 0 through `busybox devmem` when needed and runs `tgd boot` in the data layout; the
 stock UI is stopped and started with the `dji.glasses_service` property and the modded UI is
-executed in `u:r:dji_glasses:s0` through `runcon`. The saved command also creates
-`/tmp/boot_music_play_done` and `/cache/mute_sound`, which DJI's audio service and `dji_sys`
-check, so the boot music and system startup sounds are suppressed before the modded UI's
-`sounds` mod (defaulting to `sound=Off` and `all=1`) takes over. G2 input is the `gpio_keys`
+executed in `u:r:dji_glasses:s0` through `runcon`. The saved command creates
+`/tmp/boot_music_play_done` and `/cache/mute_sound` and sets `dji.audio_service=0`, which stops
+`dji_audio` and keeps its boot music from replaying; the modded UI's `sounds` mod then defaults
+to `sound=Off` and `all=1`. DJI starts `dji_audio` before `upgrade_test` loads the saved command,
+so the stock boot chime can begin for a fraction of a second before that command cuts it off. G2 input is the `gpio_keys`
 KEY_PROG3 back button and the `cyttsp5_mt` touchpad (tap OK, swipe directions, two-finger tap
 Back); `core.display`'s console key uses the back button on the home screen. `core.hub`, the USB
 mode and the control link stay unavailable in the data-only layout and fail closed.
