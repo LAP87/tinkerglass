@@ -23,6 +23,7 @@ const imports = (text: string, module: string): string[] =>
 
 test("only the backends and the flat layout's own modules look at the layout", () => {
   const allowed = ["backend", "contract", "flat", "flatinstall", "flatsession", "selinux", "vendorpush"].map((m) => `core/src/${m}.ts`);
+  allowed.push("core/src/mod/compat.ts");   // static compatibility profiles, not an install operation
   const found = sources.filter((s) => /installLayout|vendor_flat/.test(s.text)).map((s) => s.path);
   assert.deepEqual(found.filter((p) => !allowed.includes(p)), [], "ask backendOf(firmware) instead: an operation, or whether it has the part");
 });

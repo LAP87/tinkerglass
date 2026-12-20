@@ -1,7 +1,8 @@
 // Mod compatibility framework. Checks a mod (checkout, manifest or built release archive)
 // against a target profile: the manifest's platform/SDK contract, source-level constraints
 // (hard-coded device paths, SELinux/kernel-memory access, vendor writes, data-tree exec,
-// N3 USB mode, G3-only symbols) and the built ELF artifacts (arch, dependencies, exports, SDK).
+// USB mode, G3-only symbols, Goggles 2 runtime/input/UI assumptions) and the built ELF
+// artifacts (arch, dependencies, exports, SDK).
 //
 // Rules are small objects with a stable id, a severity and a check(ctx); COMPAT_RULES is the
 // catalogue and new target rules can be added there. Everything is static: no device, NDK or
@@ -14,12 +15,12 @@ import { inspectElf, ALLOWED_NEEDED, EM_AARCH64, ET_DYN, type ElfInfo } from "./
 import { preloadPath, modRoot, supportsFirmware, validateManifest, type Manifest } from "./manifest.ts";
 import { readModRelease } from "./release.ts";
 
-export type CompatTarget = "n3" | "g3";
+export type CompatTarget = "n3" | "g2" | "g3";
 
 export interface CompatProfile {
   target: CompatTarget;
   name: string;
-  /** DJI platform ID, e.g. zv300 (N3) or zv902 (G3). */
+  /** DJI platform ID, e.g. zv300 (N3), zv900 (Goggles 2) or zv902 (G3). */
   platform: string;
   /** Formal firmware version, e.g. 01.00.0900. */
   firmware: string;
@@ -29,6 +30,10 @@ export interface CompatProfile {
   enforcing: boolean;
   /** N3 flat layout: flat /vendor/tg_* files and data under /data/tinkerglass/current. */
   flatVendor: boolean;
+  /** Install layout: versioned /vendor tree (G3), flat N3 vendor files, or G2 data-only tree. */
+  installLayout: "versioned" | "vendor_flat" | "data";
+  /** Where the current version's files live (vendor current symlink on G3, data current symlink on G2/N3). */
+  currentDir: string;
   /** RAM try (tg dev push) is available on this target. */
   ram: boolean;
   /** The tinkerglass USB mode is available on this target. */
@@ -41,17 +46,32 @@ export interface CompatProfile {
 interface PlatformFirmwareContract {
   latest: string | null;
   install?: string;
+  session?: string;
   install_flat?: FlatInstallConfig;
   firmware: Record<string, unknown>;
 }
 
 const platforms = firmware.platforms as Record<string, PlatformFirmwareContract>;
 const n3Platform = Object.keys(platforms).find((id) => platforms[id].install_flat !== undefined);
-if (!n3Platform) throw new Error("contract/firmware.json has no platform with install_flat (Goggles N3)");
-const N3_PLATFORM: string = n3Platform;
-const n3Flat = platforms[N3_PLATFORM].install_flat;
-if (!n3Flat) throw new Error(`contract/firmware.json platform ${N3_PLATFORM} has no install_flat config`);
-const N3_FLAT: FlatInstallConfig = n3Flat;
+const N3_PLATFORM: string | undefined = n3Platform;
+const N3_FLAT: FlatInstallConfig | undefined = n3Platform ? platforms[n3Platform].install_flat : undefined;
+const N3_FLAT_PREFIX = N3_FLAT?.vendor_prefix ?? "/vendor/tg_";
+const N3_FLAT_DATA_CURRENT = N3_FLAT?.data_current ?? device.paths.data_current;
+const G2_PLATFORM = "zv900";
+const G2_VERIFIED_FIRMWARE = platforms[G2_PLATFORM]?.latest ?? "";
+const G2_VERIFIED_BUILD = G2_VERIFIED_FIRMWARE ? platformFirmwareBuild(G2_PLATFORM, G2_VERIFIED_FIRMWARE) : undefined;
+
+function n3Contract(): { platform: string; flat: FlatInstallConfig } {
+  if (!N3_PLATFORM || !N3_FLAT)
+    throw new Error("contract/firmware.json has no platform with install_flat config (Goggles N3)");
+  return { platform: N3_PLATFORM, flat: N3_FLAT };
+}
+
+function g2Contract(): PlatformFirmwareContract {
+  const p = platforms[G2_PLATFORM];
+  if (!p) throw new Error(`contract/firmware.json has no ${G2_PLATFORM} platform (DJI Goggles 2)`);
+  return p;
+}
 
 function platformFirmware(platform: string): string {
   const p = platforms[platform];
@@ -62,20 +82,42 @@ function platformFirmware(platform: string): string {
   return versions[versions.length - 1];
 }
 
+function platformFirmwareBuild(platform: string, fw: string): string | undefined {
+  const e = platforms[platform]?.firmware[fw];
+  return e && typeof e === "object" && "build" in e && typeof (e as { build?: unknown }).build === "string"
+    ? (e as { build: string }).build : undefined;
+}
+
 /** The target profile (and the firmware it checks against), from contract/*.json. */
 export function getCompatProfile(target: CompatTarget = "n3", firmwareVersion?: string): CompatProfile {
   if (target === "n3") {
-    const fw = firmwareVersion ?? platformFirmware(N3_PLATFORM);
-    if (!Object.hasOwn(platforms[N3_PLATFORM].firmware, fw))
-      throw new Error(`firmware ${fw} is not ${N3_PLATFORM} (${platformName(N3_PLATFORM)})`);
-    const info = firmwareInfo(fw, N3_PLATFORM);
+    const { platform, flat } = n3Contract();
+    const fw = firmwareVersion ?? platformFirmware(platform);
+    if (!Object.hasOwn(platforms[platform].firmware, fw))
+      throw new Error(`firmware ${fw} is not ${platform} (${platformName(platform)})`);
+    const info = firmwareInfo(fw, platform);
     const flatVendor = info.flat !== null;
     return {
       target, name: platformName(info.platform), platform: info.platform, firmware: fw, sdk: device.sdk,
-      enforcing: flatVendor, flatVendor, ram: !flatVendor,
-      usbMode: !flatVendor, bootStart: info.bootStart,
-      vendorRoot: info.flat?.data_current ?? device.paths.vendor_root,
-      dataRoot: device.paths.data_root,
+      enforcing: flatVendor, flatVendor, installLayout: info.installLayout, currentDir: flat.data_current,
+      ram: !flatVendor, usbMode: !flatVendor, bootStart: info.bootStart,
+      vendorRoot: flat.data_current, dataRoot: device.paths.data_root,
+    };
+  }
+  if (target === "g2") {
+    g2Contract();
+    const fw = firmwareVersion ?? platformFirmware(G2_PLATFORM);
+    if (!Object.hasOwn(platforms[G2_PLATFORM].firmware, fw)) {
+      const verified = platformFirmware(G2_PLATFORM);
+      const build = platformFirmwareBuild(G2_PLATFORM, verified);
+      throw new Error(`firmware ${fw} is not ${G2_PLATFORM} (${platformName(G2_PLATFORM)}); only verified runtime firmware ${verified}${build ? ` (build ${build})` : ""} is supported`);
+    }
+    const info = firmwareInfo(fw, G2_PLATFORM);
+    return {
+      target, name: platformName(info.platform), platform: info.platform, firmware: fw, sdk: device.sdk,
+      enforcing: false, flatVendor: false, installLayout: "data", currentDir: device.paths.data_current,
+      ram: false, usbMode: false, bootStart: info.bootStart,
+      vendorRoot: device.paths.data_current, dataRoot: device.paths.data_root,
     };
   }
   if (target === "g3") {
@@ -87,12 +129,12 @@ export function getCompatProfile(target: CompatTarget = "n3", firmwareVersion?: 
     const flatVendor = info.flat !== null;
     return {
       target, name: platformName(info.platform), platform: info.platform, firmware: fw, sdk: device.sdk,
-      enforcing: flatVendor, flatVendor, ram: !flatVendor,
-      usbMode: !flatVendor, bootStart: info.bootStart,
+      enforcing: flatVendor, flatVendor, installLayout: info.installLayout, currentDir: device.paths.current,
+      ram: !flatVendor, usbMode: !flatVendor, bootStart: info.bootStart,
       vendorRoot: device.paths.vendor_root, dataRoot: device.paths.data_root,
     };
   }
-  throw new Error(`unknown compatibility target ${JSON.stringify(target)} (expected n3 or g3)`);
+  throw new Error(`unknown compatibility target ${JSON.stringify(target)} (expected n3, g2 or g3)`);
 }
 
 export type CompatSeverity = "error" | "warning" | "info";
@@ -241,19 +283,49 @@ const G3_PLATFORM_UP = G3_PLATFORM.toUpperCase();
 const HARDCODED_PATH = new RegExp([
   `${escapeRe(device.paths.vendor_root)}(?!\\w)`,
   `${escapeRe(device.paths.data_root)}(?!\\w)`,
-  escapeRe(N3_FLAT.vendor_prefix),
-  escapeRe(N3_FLAT.boot_so),
+  ...(N3_FLAT ? [escapeRe(N3_FLAT.vendor_prefix), escapeRe(N3_FLAT.boot_so)] : []),
 ].join("|"));
 const SELINUX_TOKEN = new RegExp(`(?<!\\w)${escapeRe(device.paths.dev_mem)}(?!\\w)|\\bsetenforce\\b|\\/sys\\/fs\\/selinux|\\bselinux_state\\b|\\bruncon\\b|\\bsetcon\\s*\\(|\\bdevmem\\b`);
+const G2_SELINUX_TOKEN = new RegExp(`(?:${SELINUX_TOKEN.source})|\\bselinux_enforcing\\b`);
 const BOOT_TRIGGER = new RegExp(`\\b${escapeRe(device.init.payload_marker)}\\b|${escapeRe(device.files.cache_block)}`);
+const G2_BOOT_TRIGGER = new RegExp([
+  `\\b${escapeRe(device.init.payload_marker)}\\b`,
+  escapeRe(device.paths.cache_dir),
+  escapeRe(device.files.cache_block),
+  `\\bTG_PATH_CACHE_DIR\\b`,
+  `\\bTG_FILE_CACHE_BLOCK\\b`,
+  `\\bTG_INIT_PAYLOAD_MARKER\\b`,
+  `\\bTG_INIT_BOOT_TRIGGER_PROPERTY\\b`,
+  `\\b${escapeRe(device.files.boot_rc)}\\b`,
+  ...(N3_FLAT ? [escapeRe(N3_FLAT.boot_rc)] : []),
+  `\\bTG_PATH_BOOT_RC\\b`,
+  `\\bTG_FILE_BOOT_RC\\b`,
+  `\\bctl\\.loadrc\\b`,
+  escapeRe(device.init.boot_trigger_property),
+].join("|"));
 const MUTATE_CALL = /\b(?:mkdir|mkdirat|symlink|symlinkat|link|linkat|unlink|unlinkat|rename|renameat|renameat2|chmod|fchmodat|chown|fchownat|lchown|mount|umount|umount2|chcon|lsetxattr|setxattr|removexattr)\s*\(/;
 const OPEN_CALL = /\b(?:open|openat|fopen|freopen|creat)\s*\(/;
 const WRITE_FLAG = /\b(?:O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND)\b|["'](?:w|a|w\+|a\+|wb|ab|wb\+|ab\+)["']/;
 const PROTECTED_PATH = /(?:^|[\s"'(=,])\/(?:vendor|system)(?:\/|["'\s,)]|$)/;
+const G2_PROTECTED_PATH = new RegExp(`(?:${PROTECTED_PATH.source})|\\bboot\\.rc\\b|\\bctl\\.loadrc\\b`);
 const EXEC_CALL = /\b(?:execl|execlp|execle|execv|execvp|execvpe|execve|fexecve|posix_spawnp?|system|popen|dlopen)\s*\(/;
 const DATA_PATH = new RegExp(`TG_PATH_KIND_(?:RUN|DATA|FILES)\\b|TG_RUN_ROOT|TG_RUN_DIR|TG_DATA_DIR|TG_MOD_DIR|${escapeRe(device.paths.data_root)}(?!\\w)`);
 const USB_MODE_SOURCE = /\/dev\/usb-ffs|\busb-ffs\b|sys\.usb\.config|TG_USB_FUNCTIONS|TG_USB_CONFIG_MODE|TG_USB_MODE_BCD/;
 const G3_SYMBOL = new RegExp(`\\b${escapeRe(G3_PLATFORM_UP)}[A-Za-z0-9_]*\\b|\\b${escapeRe(G3_PLATFORM)}[A-Za-z0-9_]*\\b`);
+const G2_HUB_SOURCE = /\btg_hub\.h\b|\btg_hub_[a-z0-9_]+\b|\bTG_HUB_[A-Z0-9_]+\b|\bTG_FILE_HUB(?:_SOCKET|_LOCK|_IMU_ON)?\b|\bhub\/hub\.(?:sock|lock)\b|\btinkerglass_hub\b/;
+const G2_LINK_SOURCE = /\bTG_FILE_LINK(?:_LOCK)?\b|\blink\/link\.lock\b|\btinkerglass_link\b/;
+const G2_UI_LAYOUT = /\bMxBindableAbstractMenu[A-Za-z0-9_]*\b|\bCoreVerticalList_OnSetNoOfItems\b|\b0x248\b|\b0x[bB]0\b/;
+const G2_INPUT = /\bomc_keys\b|\bTG_KEY_(?:BACK|OK|UP|DOWN|LEFT|RIGHT)_(?:DEV|CODE)\b|\bTG_BYPASS_KEY_CODE\b|\/dev\/input\/event/;
+const G2_BOOT_OWNED = new RegExp([
+  escapeRe(device.init.audio_service_property),
+  escapeRe(device.init.trigger_property),
+  escapeRe(device.paths.boot_music_marker),
+  escapeRe(device.paths.mute_sound),
+  `\\bTG_PATH_BOOT_MUSIC_MARKER\\b`,
+  `\\bTG_PATH_MUTE_SOUND\\b`,
+  `\\bTG_INIT_AUDIO_SERVICE_PROPERTY\\b`,
+  `\\bTG_INIT_TRIGGER_PROPERTY\\b`,
+].join("|"));
 
 // ---- artifact helpers -----------------------------------------------------
 
@@ -280,6 +352,52 @@ function artifactElf(data: Uint8Array): ElfInfo | Error {
 
 function artifactMap(ctx: CompatContext): Map<string, CompatArtifact> {
   return new Map(ctx.artifacts.map((a) => [a.path, a]));
+}
+
+function vendorWriteIssues(ctx: CompatContext, id: string, pattern: RegExp, message: string, hint: string): CompatIssue[] {
+  const out: CompatIssue[] = [];
+  for (const hit of scanSources(ctx, pattern)) {
+    const mutates = MUTATE_CALL.test(hit.text);
+    const writes = OPEN_CALL.test(hit.text) && WRITE_FLAG.test(hit.text);
+    if (!mutates && !writes) continue;
+    out.push(issue(id, "error", message, { file: hit.source.path, line: hit.line, hint }));
+  }
+  return out;
+}
+
+function usbModeIssues(ctx: CompatContext, id: string, targetName: string): CompatIssue[] {
+  const out: CompatIssue[] = scanSources(ctx, USB_MODE_SOURCE).map((hit) =>
+    issue(id, "error", `tinkerglass USB mode is unavailable on ${targetName}; /dev/usb-ffs cannot be used`, {
+      file: hit.source.path, line: hit.line,
+      hint: `guard or disable USB-dependent code on ${targetName}; keep the mod usable without USB video/control endpoints`,
+    }));
+  const buildUnits = [ctx.manifest.build?.preload, ...Object.values(ctx.manifest.build?.bins ?? {})];
+  if (buildUnits.some((u) => u?.use?.includes("usbvideo")))
+    out.push(issue(id, "error", `uses the SDK usbvideo library; tinkerglass USB mode is unavailable on ${targetName}`, {
+      file: "mod.json", hint: `guard or disable USB video on ${targetName}; keep the mod usable without USB video/control endpoints`,
+    }));
+  for (const a of ctx.artifacts)
+    if (findAscii(a.data, "/dev/usb-ffs"))
+      out.push(issue(id, "error", `built file contains /dev/usb-ffs (tinkerglass USB mode is unavailable on ${targetName})`, {
+        file: a.path, hint: `guard or disable USB-dependent code on ${targetName}`,
+      }));
+  return out;
+}
+
+function g3SymbolIssues(ctx: CompatContext, id: string, targetName: string, targetPlatform: string): CompatIssue[] {
+  const out: CompatIssue[] = [];
+  for (const hit of scanSources(ctx, G3_SYMBOL)) {
+    const tokens = uniqueMatches(hit.text, new RegExp(G3_SYMBOL.source, "g"));
+    out.push(issue(id, "warning", `G3-specific name ${tokens.map((t) => JSON.stringify(t)).join(", ")}; verify it exists or falls back on ${targetName} (${targetPlatform})`, {
+      file: hit.source.path, line: hit.line,
+      hint: "resolve the target symbol name or check the dlsym result and keep a working fallback",
+    }));
+  }
+  for (const a of ctx.artifacts)
+    if (findAscii(a.data, G3_PLATFORM_UP))
+      out.push(issue(id, "warning", `built file contains a ${G3_PLATFORM_UP} (G3) symbol name; verify ${targetName} (${targetPlatform}) compatibility`,
+        { file: a.path, hint: "add a fallback for the target symbol name or check dlsym at runtime" }));
+  return out;
 }
 
 // ---- rules ----------------------------------------------------------------
@@ -329,9 +447,11 @@ const RULES: CompatRule[] = [
       if (m.schema !== 3 || Object.hasOwn(m.platforms, ctx.profile.platform)) return [];
       const declared = Object.keys(m.platforms).join(", ") || "none";
       const fw = firmwareSemver(ctx.profile.firmware);
+      const hint = ctx.profile.target === "g2"
+        ? `verify on the device, then add "platforms": { "${ctx.profile.platform}": "${fw}" } (Goggles 2: exact version only until more builds are verified)`
+        : `verify on the device, then add "platforms": { "${ctx.profile.platform}": "${fw}" } (or a range like "^${fw}")`;
       return [issue("manifest.platform-missing", "error", `platforms has no "${ctx.profile.platform}" entry (declared: ${declared}); installation on ${ctx.profile.name} firmware ${ctx.profile.firmware} is blocked`, {
-        file: "mod.json",
-        hint: `verify on the device, then add "platforms": { "${ctx.profile.platform}": "${fw}" } (or a range like "^${fw}")`,
+        file: "mod.json", hint,
       })];
     },
   },
@@ -354,18 +474,22 @@ const RULES: CompatRule[] = [
   {
     id: "source.hardcoded-path",
     title: "Hard-coded tinkerglass device path",
-    description: `Mods must resolve paths through tg_host.path(), the TG_* environment variables or tgc_file_path()/tgc_exec_path(). On N3 files live flat as ${N3_FLAT.vendor_prefix}* in /vendor and under ${N3_FLAT.data_current}, so hard-coded G3 paths break.`,
+    description: `Mods must resolve paths through tg_host.path(), the TG_* environment variables or tgc_file_path()/tgc_exec_path(). On N3 files live flat as ${N3_FLAT_PREFIX}* in /vendor and under ${N3_FLAT_DATA_CURRENT}; on Goggles 2 versions live under ${device.paths.data_current}, so hard-coded paths break.`,
     severity: "error",
     check(ctx) {
       return scanSources(ctx, HARDCODED_PATH).map((hit) => {
         const paths = uniqueMatches(hit.text, new RegExp(HARDCODED_PATH.source, "g"));
         const n3 = ctx.profile.flatVendor;
-        return issue("source.hardcoded-path", n3 ? "error" : "warning",
-          `hard-coded device path ${paths.map((p) => JSON.stringify(p)).join(", ")}${n3 ? " does not resolve on N3" : ""}`, {
-            file: hit.source.path, line: hit.line,
-            hint: n3
-              ? `use h->path(TG_PATH_KIND_*), $TG_RUN_ROOT/$TG_DATA_DIR/$TG_CONFIG_FILE, or tgc_file_path()/tgc_exec_path() (executables/libs live as flat ${N3_FLAT.vendor_prefix}* files)`
-              : "use h->path(TG_PATH_KIND_*) or the TG_* environment variables",
+        const g2 = ctx.profile.installLayout === "data";
+        const where = n3 ? " does not resolve on N3" : g2 ? " does not resolve on Goggles 2 (data-only layout)" : "";
+        const hint = n3
+          ? `use h->path(TG_PATH_KIND_*), $TG_RUN_ROOT/$TG_DATA_DIR/$TG_CONFIG_FILE, or tgc_file_path()/tgc_exec_path() (executables/libs live as flat ${N3_FLAT_PREFIX}* files)`
+          : g2
+            ? `use h->path(TG_PATH_KIND_*), $TG_CURRENT_DIR/$TG_RUN_ROOT/$TG_DATA_DIR/$TG_CONFIG_FILE, or tgc_file_path()/tgc_exec_path() (Goggles 2 versions live under ${ctx.profile.currentDir})`
+            : "use h->path(TG_PATH_KIND_*) or the TG_* environment variables";
+        return issue("source.hardcoded-path", n3 || g2 ? "error" : "warning",
+          `hard-coded device path ${paths.map((p) => JSON.stringify(p)).join(", ")}${where}`, {
+            file: hit.source.path, line: hit.line, hint,
           });
       });
     },
@@ -393,7 +517,7 @@ const RULES: CompatRule[] = [
     check(ctx) {
       return scanSources(ctx, BOOT_TRIGGER).map((hit) =>
         issue("n3.boot-trigger", "error", `${device.paths.cache_dir} is the stock boot trigger; a mod must not touch it`, {
-          file: hit.source.path, line: hit.line, hint: "boot start is managed by tinkerglass (tg boot on|off)",
+          file: hit.source.path, line: hit.line, hint: "boot start is managed by tinkerglass (./tg boot on|off)",
         }));
     },
   },
@@ -404,23 +528,15 @@ const RULES: CompatRule[] = [
     severity: "error",
     targets: ["n3"],
     check(ctx) {
-      const out: CompatIssue[] = [];
-      for (const hit of scanSources(ctx, PROTECTED_PATH)) {
-        const mutates = MUTATE_CALL.test(hit.text);
-        const writes = OPEN_CALL.test(hit.text) && WRITE_FLAG.test(hit.text);
-        if (!mutates && !writes) continue;
-        out.push(issue("n3.vendor-write", "error", "direct write or directory/mount/relabel operation on /vendor or /system", {
-          file: hit.source.path, line: hit.line,
-          hint: "write only under run/data/config from h->path(); tgd owns /vendor installation and boot files",
-        }));
-      }
-      return out;
+      return vendorWriteIssues(ctx, "n3.vendor-write", PROTECTED_PATH,
+        "direct write or directory/mount/relabel operation on /vendor or /system",
+        "write only under run/data/config from h->path(); tgd owns /vendor installation and boot files");
     },
   },
   {
     id: "n3.data-exec",
     title: "Execute or dlopen from a data/run path",
-    description: `On N3 Enforcing, dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; only flat ${N3_FLAT.vendor_prefix}* files in /vendor are executable and core.menu/tgd resolve those.`,
+    description: `On N3 Enforcing, dji_services may read /data (run/, data/) but cannot execute or mmap binaries from it; only flat ${N3_FLAT_PREFIX}* files in /vendor are executable and core.menu/tgd resolve those.`,
     severity: "warning",
     targets: ["n3"],
     check(ctx) {
@@ -432,7 +548,7 @@ const RULES: CompatRule[] = [
         const line = Math.max(1, lines.findIndex((l) => EXEC_CALL.test(l)) + 1);
         out.push(issue("n3.data-exec", "warning", "exec or dlopen is used together with a mod data/run path; /data is not executable by dji_services on N3", {
           file: source.path, line,
-          hint: `install helpers through build.bins and start them via a menu entry (flat ${N3_FLAT.vendor_prefix}* file), or resolve shared tinkerglass binaries with tgc_exec_path()`,
+          hint: `install helpers through build.bins and start them via a menu entry (flat ${N3_FLAT_PREFIX}* file), or resolve shared tinkerglass binaries with tgc_exec_path()`,
         }));
       }
       return out;
@@ -445,39 +561,169 @@ const RULES: CompatRule[] = [
     severity: "error",
     targets: ["n3"],
     check(ctx) {
-      const out: CompatIssue[] = scanSources(ctx, USB_MODE_SOURCE).map((hit) =>
-        issue("n3.usb-mode", "error", "tinkerglass USB mode is unavailable on N3; /dev/usb-ffs cannot be used", {
-          file: hit.source.path, line: hit.line,
-          hint: "guard or disable USB-dependent code on N3; keep the mod usable without USB video/control endpoints",
-        }));
-      for (const a of ctx.artifacts)
-        if (findAscii(a.data, "/dev/usb-ffs"))
-          out.push(issue("n3.usb-mode", "error", "built file contains /dev/usb-ffs (tinkerglass USB mode is unavailable on N3)", {
-            file: a.path, hint: "guard or disable USB-dependent code on N3",
-          }));
-      return out;
+      return usbModeIssues(ctx, "n3.usb-mode", "N3");
     },
   },
   {
     id: "n3.g3-symbol",
     title: "G3-specific symbol or name",
-    description: `Names containing ${G3_PLATFORM_UP}/${G3_PLATFORM} refer to Goggles 3 (${G3_PLATFORM}) resources or symbols; verify they exist (or have a fallback) on N3 (${N3_PLATFORM}).`,
+    description: `Names containing ${G3_PLATFORM_UP}/${G3_PLATFORM} refer to Goggles 3 (${G3_PLATFORM}) resources or symbols; verify they exist (or have a fallback) on N3 (${N3_PLATFORM ?? "zv300"}).`,
     severity: "warning",
     targets: ["n3"],
     check(ctx) {
-      const out: CompatIssue[] = [];
-      for (const hit of scanSources(ctx, G3_SYMBOL)) {
-        const tokens = uniqueMatches(hit.text, new RegExp(G3_SYMBOL.source, "g"));
-        out.push(issue("n3.g3-symbol", "warning", `G3-specific name ${tokens.map((t) => JSON.stringify(t)).join(", ")}; verify it exists or falls back on N3 (${N3_PLATFORM})`, {
+      return g3SymbolIssues(ctx, "n3.g3-symbol", "N3", N3_PLATFORM ?? "zv300");
+    },
+  },
+  {
+    id: "g2.vendor-write",
+    title: "Write or namespace change in /vendor, /system or boot files",
+    description: "Goggles 2 never writes or remounts /vendor and has no boot.rc: no directories/symlinks/links/renames/unlinks, mounts or relabels on /vendor, /system or boot files.",
+    severity: "error",
+    targets: ["g2"],
+    check(ctx) {
+      return vendorWriteIssues(ctx, "g2.vendor-write", G2_PROTECTED_PATH,
+        "direct write or directory/mount/relabel operation on /vendor, /system or boot files",
+        "write only under run/data/config from h->path(); the Goggles 2 runtime owns its /data/tinkerglass tree and boot hook and never writes /vendor");
+    },
+  },
+  {
+    id: "g2.selinux-bypass",
+    title: "SELinux switch, kernel-memory or domain switch access",
+    description: "The Goggles 2 runtime owns the single build-gated SELinux switch and launches the UI with runcon; mods must not change SELinux mode, write kernel memory or switch domains.",
+    severity: "error",
+    targets: ["g2"],
+    check(ctx) {
+      return scanSources(ctx, G2_SELINUX_TOKEN).map((hit) =>
+        issue("g2.selinux-bypass", "error", "the Goggles 2 runtime owns the SELinux switch; mods cannot change SELinux mode, write kernel memory or switch domains", {
           file: hit.source.path, line: hit.line,
-          hint: "resolve the N3 symbol name or check the dlsym result and keep a working fallback",
+          hint: "remove setenforce//sys/fs/selinux/selinux_state/selinux_enforcing//dev/mem/devmem/runcon/setcon access; use tg_host APIs",
         }));
-      }
-      for (const a of ctx.artifacts)
-        if (findAscii(a.data, G3_PLATFORM_UP))
-          out.push(issue("n3.g3-symbol", "warning", `built file contains a ${G3_PLATFORM_UP} (G3) symbol name; verify N3 (${N3_PLATFORM}) compatibility`,
-            { file: a.path, hint: "add a fallback for the N3 symbol name or check dlsym at runtime" }));
+    },
+  },
+  {
+    id: "g2.boot-trigger",
+    title: "Goggles 2 boot trigger or boot file access",
+    description: "/cache/upgrade_test, its saved command, boot.rc, ctl.loadrc and dji.tinkerglass.boot belong to the runtime-owned Goggles 2 boot trigger; a mod must not touch them.",
+    severity: "error",
+    targets: ["g2"],
+    check(ctx) {
+      return scanSources(ctx, G2_BOOT_TRIGGER).map((hit) =>
+        issue("g2.boot-trigger", "error", "the Goggles 2 boot trigger (/cache/upgrade_test, boot.rc, ctl.loadrc, dji.tinkerglass.boot) is owned by the runtime; a mod must not touch it", {
+          file: hit.source.path, line: hit.line,
+          hint: "boot start is managed by tinkerglass (./tg boot on|off); do not read or write the trigger or boot files",
+        }));
+    },
+  },
+  {
+    id: "g2.usb-mode",
+    title: "Tinkerglass USB mode usage",
+    description: "The tinkerglass USB mode and its control-link endpoints are unavailable on Goggles 2, so /dev/usb-ffs and the usbvideo SDK library cannot be used.",
+    severity: "error",
+    targets: ["g2"],
+    check(ctx) {
+      return usbModeIssues(ctx, "g2.usb-mode", "Goggles 2");
+    },
+  },
+  {
+    id: "g2.g3-symbol",
+    title: "G3-specific symbol or name",
+    description: `Names containing ${G3_PLATFORM_UP}/${G3_PLATFORM} refer to Goggles 3 (${G3_PLATFORM}) resources or symbols; verify they exist (or have a fallback) on Goggles 2 (${G2_PLATFORM}).`,
+    severity: "warning",
+    targets: ["g2"],
+    check(ctx) {
+      return g3SymbolIssues(ctx, "g2.g3-symbol", "Goggles 2", G2_PLATFORM);
+    },
+  },
+  {
+    id: "g2.core-unavailable",
+    title: "Requires or uses core.hub or core.link",
+    description: "Goggles 2 has no core.hub (head IMU/hub socket) and no core.link (control link); a manifest requiring them is an error and source use is unverified.",
+    severity: "error",
+    targets: ["g2"],
+    check(ctx) {
+      const out: CompatIssue[] = [];
+      const requires = ctx.manifest.schema === 3 ? Object.keys(ctx.manifest.requires ?? {}) : ctx.manifest.requires ?? [];
+      for (const dep of requires)
+        if (dep === "core.hub" || dep === "core.link")
+          out.push(issue("g2.core-unavailable", "error", `requires ${dep}, which is unavailable on Goggles 2`, {
+            file: "mod.json", hint: `remove ${dep} from requires or guard the feature on Goggles 2`,
+          }));
+      for (const hit of scanSources(ctx, G2_HUB_SOURCE))
+        out.push(issue("g2.core-unavailable", "warning", "uses the tinkerglass hub (core.hub) or its socket/API, which is unavailable on Goggles 2", {
+          file: hit.source.path, line: hit.line, hint: "remove the dependency or guard hub code on Goggles 2",
+        }));
+      for (const hit of scanSources(ctx, G2_LINK_SOURCE))
+        out.push(issue("g2.core-unavailable", "warning", "uses the tinkerglass control link (core.link), which is unavailable on Goggles 2", {
+          file: hit.source.path, line: hit.line, hint: "remove the dependency or guard control-link code on Goggles 2",
+        }));
       return out;
+    },
+  },
+  {
+    id: "g2.ui-layout",
+    title: "Goggles 3 EW/UI layout assumption",
+    description: "Goggles 2 EW/UI menus, item/action offsets and frame descriptor plane count differ from Goggles 3; verify calls, sizes and offsets on Goggles 2.",
+    severity: "warning",
+    targets: ["g2"],
+    check(ctx) {
+      return scanSources(ctx, G2_UI_LAYOUT).map((hit) => {
+        const tokens = uniqueMatches(hit.text, new RegExp(G2_UI_LAYOUT.source, "g"));
+        return issue("g2.ui-layout", "warning", `G3-specific EW/UI layout or offset ${tokens.map((t) => JSON.stringify(t)).join(", ")}; verify it on Goggles 2`, {
+          file: hit.source.path, line: hit.line,
+          hint: "verify EW/UI struct offsets and sizes on Goggles 2 (fw 01.12.0000); they differ from Goggles 3",
+        });
+      });
+    },
+  },
+  {
+    id: "g2.input",
+    title: "Raw input or Goggles 3 key assumption",
+    description: "Goggles 2 input is the Back button (event0, code 202) and the cyttsp5_mt touchpad (event7; contract keys_g2), not the Goggles 3 joystick/omc_keys or raw evdev keys; use the SDK UI APIs or contract keys_g2.",
+    severity: "warning",
+    targets: ["g2"],
+    check(ctx) {
+      return scanSources(ctx, G2_INPUT).map((hit) => {
+        const tokens = uniqueMatches(hit.text, new RegExp(G2_INPUT.source, "g"));
+        return issue("g2.input", "warning", `raw input or G3 key assumption ${tokens.map((t) => JSON.stringify(t)).join(", ")}; verify input on Goggles 2`, {
+          file: hit.source.path, line: hit.line,
+          hint: "use the SDK UI APIs instead of raw evdev; on Goggles 2 the Back button is event0 code 202 and navigation is the touchpad (contract keys_g2)",
+        });
+      });
+    },
+  },
+  {
+    id: "g2.boot-owned",
+    title: "Goggles 2 runtime-owned boot or audio state",
+    description: "The Goggles 2 runtime owns the audio service property, stock UI service property, boot-music marker and mute-sound file; mods must not read or write them.",
+    severity: "warning",
+    targets: ["g2"],
+    check(ctx) {
+      return scanSources(ctx, G2_BOOT_OWNED).map((hit) => {
+        const tokens = uniqueMatches(hit.text, new RegExp(G2_BOOT_OWNED.source, "g"));
+        return issue("g2.boot-owned", "warning", `references Goggles 2 runtime-owned state ${tokens.map((t) => JSON.stringify(t)).join(", ")}`, {
+          file: hit.source.path, line: hit.line,
+          hint: "leave these to the runtime; use the SDK audio/UI hooks instead of properties, markers or sounds files",
+        });
+      });
+    },
+  },
+  {
+    id: "g2.range-unverified",
+    title: "Goggles 2 firmware range not exact",
+    description: `Only verified firmware ${G2_VERIFIED_FIRMWARE}${G2_VERIFIED_BUILD ? ` (build ${G2_VERIFIED_BUILD})` : ""} has a G2 data-only runtime in this build; platforms.${G2_PLATFORM} must be the exact version ${firmwareSemver(G2_VERIFIED_FIRMWARE)}, not a wildcard or range.`,
+    severity: "warning",
+    targets: ["g2"],
+    check(ctx) {
+      const m = ctx.manifest;
+      if (m.schema !== 3 || !Object.hasOwn(m.platforms, ctx.profile.platform)) return [];
+      const range = m.platforms[ctx.profile.platform].trim();
+      const exact = firmwareSemver(ctx.profile.firmware);
+      if (range === exact) return [];
+      const build = platformFirmwareBuild(ctx.profile.platform, ctx.profile.firmware);
+      return [issue("g2.range-unverified", "warning", `platforms.${ctx.profile.platform} is ${JSON.stringify(range)}, but only the exact firmware ${exact}${build ? ` (build ${build})` : ""} is a verified Goggles 2 runtime in this build`, {
+        file: "mod.json",
+        hint: `use "platforms": { "${ctx.profile.platform}": "${exact}" } until another Goggles 2 build is verified`,
+      })];
     },
   },
 
@@ -492,7 +738,7 @@ const RULES: CompatRule[] = [
       const have = artifactMap(ctx);
       return expectedArtifacts(ctx.manifest).filter((e) => !have.has(e.path))
         .map((e) => issue("artifact.missing", "error", `missing ${e.path} (declared in build.${e.kind === "preload" ? "preload" : `bins`})`, {
-          file: e.path, hint: "rebuild the mod release (tg dev build)",
+          file: e.path, hint: "rebuild the mod release (./tg dev build)",
         }));
     },
   },
@@ -515,7 +761,7 @@ const RULES: CompatRule[] = [
         }
         if (info.machine !== EM_AARCH64)
           out.push(issue("artifact.elf", "error", `not an AArch64 ELF (e_machine ${info.machine}); the goggles run arm64`, {
-            file: a.path, hint: "compile with the Android NDK aarch64 toolchain (tg dev build)",
+            file: a.path, hint: "compile with the Android NDK aarch64 toolchain (./tg dev build)",
           }));
         if (info.type !== ET_DYN)
           out.push(issue("artifact.elf", "error", `not a shared object or PIE executable (e_type ${info.type})`, {
@@ -630,7 +876,7 @@ const RULES: CompatRule[] = [
       const modSdk = `${ma}.${mi}.${pa}`;
       if (valid(modSdk) === modSdk && major(modSdk) === major(ctx.profile.sdk) && lte(modSdk, ctx.profile.sdk)) return [];
       return [issue("artifact.preload-sdk", "error", `built against mod SDK ${modSdk}, incompatible with the app SDK ${ctx.profile.sdk} (same major, no newer)`, {
-        file: a.path, hint: "rebuild with the current SDK (tg dev build)",
+        file: a.path, hint: "rebuild with the current SDK (./tg dev build)",
       })];
     },
   },
