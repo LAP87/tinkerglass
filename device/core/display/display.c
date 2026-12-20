@@ -52,8 +52,9 @@
  *    run/display/overlay.lock. A disabled group in the UI's root, as the status
  *    pills: never focused, takes no keys; gone while the GUI is hidden, the UI is
  *    busy or a popup shows. Only the changed part of a frame is copied and redrawn.
- *  - DJI's double tap (doubletap.h): with the double_tap setting off, a tap
- *    no longer opens Real View; one that closes it still does.
+ *  - DJI's double tap (doubletap.h): on Goggles 3, with the double_tap setting off,
+ *    a tap no longer opens Real View; one that closes it still does. Goggles 2 has
+ *    no front cameras or Real View, so the filter is not installed there.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -809,33 +810,29 @@ static long tap_vst(void *self) { return tap_passes() ? g_real_vst_toggle(self) 
 static long tap_vlv(void *self) { return tap_passes() ? g_real_vlv_toggle(self) : 0; }
 
 static void tap_hook(void) {
+    if (g_data_layout) return;   /* Goggles 2 has no front cameras/Real View */
     g_vst_instance = (void *(*)(void))dlsym(RTLD_DEFAULT, DT_SYM_VST_INSTANCE);
     g_vst_state = (int (*)(void *))dlsym(RTLD_DEFAULT, DT_SYM_VST_STATE);
-    dt_slot slots[2];
-    int nslots;
-    if (g_data_layout) {
-        /* Goggles 2 has only the VstManager tap path, via handleUserInputByTappingImu. */
-        slots[0] = (dt_slot){ DT_SYM_VST_G2_TAP, (void *)tap_vst, (void **)&g_real_vst_toggle };
-        nslots = 1;
-    } else {
-        slots[0] = (dt_slot){ DT_SYM_VST_TOGGLE, (void *)tap_vst, (void **)&g_real_vst_toggle };
-        slots[1] = (dt_slot){ DT_SYM_VLV_TOGGLE, (void *)tap_vlv, (void **)&g_real_vlv_toggle };
-        nslots = 2;
-    }
-    dt_patch p = { DT_APP_UTIL, slots, nslots, 0 };
+    dt_slot slots[] = {
+        { DT_SYM_VST_TOGGLE, (void *)tap_vst, (void **)&g_real_vst_toggle },
+        { DT_SYM_VLV_TOGGLE, (void *)tap_vlv, (void **)&g_real_vlv_toggle },
+    };
+    dt_patch p = { DT_APP_UTIL, slots, 2, 0 };
     if (!g_vst_instance || !g_vst_state) TG_LOG(H, TG_WARN, "double tap: VstManager not found; setting has no effect");
     else dl_iterate_phdr(dt_patch_cb, &p);
-    if (p.patched != nslots) TG_LOG(H, TG_WARN, "double tap: %d of %d hooks in %s", p.patched, nslots, DT_APP_UTIL);
+    if (p.patched != 2) TG_LOG(H, TG_WARN, "double tap: %d of 2 hooks in %s", p.patched, DT_APP_UTIL);
 }
 
 __attribute__((visibility("default"))) void tg_mod_changed(int what) {
     if (!(what & TG_CHANGED_CONFIG)) return;
     char value[16];
-    int allowed = H->cfg_get(NULL, "double_tap", value, sizeof value) < 0 ||
-                  (strcmp(value, "0") && strcmp(value, "false") && strcmp(value, "off"));
-    if (allowed != g_tap_allowed)   /* one writer: init, then the loader's change thread */
-        TG_LOG(H, TG_INFO, "double tap %s Real View", allowed ? "opens" : "no longer opens");
-    __atomic_store_n(&g_tap_allowed, allowed, __ATOMIC_RELAXED);
+    if (!g_data_layout) {
+        int allowed = H->cfg_get(NULL, "double_tap", value, sizeof value) < 0 ||
+                      (strcmp(value, "0") && strcmp(value, "false") && strcmp(value, "off"));
+        if (allowed != g_tap_allowed)   /* one writer: init, then the loader's change thread */
+            TG_LOG(H, TG_INFO, "double tap %s Real View", allowed ? "opens" : "no longer opens");
+        __atomic_store_n(&g_tap_allowed, allowed, __ATOMIC_RELAXED);
+    }
     int key = H->cfg_get(NULL, "console_key", value, sizeof value) > 0 && value[0] == '1';
     __atomic_store_n(&g_console_key, key, __ATOMIC_RELAXED);
     if (!g_nbsrc) return;

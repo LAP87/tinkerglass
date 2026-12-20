@@ -35,24 +35,6 @@ test("both toggles of libapp_util.so are patched, a library that only ends in th
   ]);
 });
 
-test("Goggles 2: the single VstManager tap hook is patched and filters taps", () => {
-  assert.deepEqual(run(["patch g2", "allow 0", "tap g2"]), [
-    "patched 1",
-    "libapp_util.so dropped",
-    "xlibapp_util.so g2",
-  ]);
-  assert.deepEqual(run(["patch g2", "allow 0", "open 1", "tap g2"]), [
-    "patched 1",
-    "libapp_util.so g2",
-    "xlibapp_util.so g2",
-  ]);
-  assert.deepEqual(run(["patch g2", "allow 1", "open 0", "tap g2"]), [
-    "patched 1",
-    "libapp_util.so g2",
-    "xlibapp_util.so g2",
-  ]);
-});
-
 test("setting on: every tap reaches DJI's toggle with its object", () => {
   assert.deepEqual(run(["patch", "allow 1", "tap vst", "open 1", "tap vlv"]).filter((l) => l.startsWith("libapp")), [
     "libapp_util.so vst",

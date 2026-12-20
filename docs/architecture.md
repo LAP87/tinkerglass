@@ -202,19 +202,17 @@ Result:
   the changed part. It goes while the GUI is hidden (a lease at alpha 0), the UI is busy or a
   popup shows, and with the lock; a lease that shows the GUI, as analog's, keeps it. A new
   placement is a new file renamed over the old one.
-  Its `double_tap` setting (`doubletap.h`) turns off DJI's double tap that opens Real View. The
-  tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id `0x02`, key code
-  10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls
+  Its `double_tap` setting (`doubletap.h`) turns off DJI's double tap that opens Real View on
+  Goggles 3. The tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id
+  `0x02`, key code 10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls
   `VstManager::triggerNormalVstToggleRequest` or, in the virtual liveview,
-  `VirtualLvManager::triggerVirtualToggleRequestByIMU`, both through that library's GOT. On
-  Goggles 2 the single call is `VstManager::handleUserInputByTappingImu` (which tail-calls
-  `triggerVstToggleRequest`). core.display points the slot(s) at a filter that drops a tap
-  while the setting is off and Real View is closed; a tap that would close it passes. On Goggles 3
-  the same message from a `test:7` client
+  `VirtualLvManager::triggerVirtualToggleRequestByIMU`, both through that library's GOT.
+  core.display points those slots at a filter that drops a tap while the setting is off and Real
+  View is closed; a tap that would close it passes. The same message from a `test:7` client
   (`dji_mb_ctrl -S test -R diag -g 28 -t 0 -s 0x53 -c 2 -a 40 000000000000000000000000000300010a0000`)
-  is a tap for tests; on Goggles 2 `UserInputManager::handleUserInput` only takes the tap from imu:2
-  (source host `0x1902`), so that message does not reach the hook. DJI opens Real View only while
-  the proximity sensor sees a head.
+  is a tap for tests on Goggles 3. DJI opens Real View only while the proximity sensor sees a
+  head. Goggles 2 has no front cameras or Real View, so core.display does not install the filter
+  there and the setting has no effect.
 
 ### Failure handling: fall back to stock, name the suspect
 
