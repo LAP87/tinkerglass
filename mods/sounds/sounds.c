@@ -20,11 +20,10 @@
  * of sounding, so DJI's timing, repeats and stop stay as they are. Notes from
  * our own thread are already scaled and pass untouched.
  *
- * Goggles 2 plays WAV files through libapp_util.so's audio_play(type, wav,
- * sync, a, b), with no BuzzerManager and no buzzer.json. There is no pattern
- * to synthesize on that path: the interposer only silences it under Off (all
- * WAVs with "Apply to all sounds", clicks only without), and activates even
- * when DJI's buzzer API is missing.
+ * Goggles 2's UI plays WAV files through libapp_util.so's audio_play(type, wav,
+ * sync, a, b). Its BuzzerManager::playBack is a stub, so the melody sets have
+ * no path there: only the audio_play interposer applies, silencing it under
+ * Off (all WAVs with "Apply to all sounds", clicks only without).
  *
  * The settings are live: the loader's change notice (tg_mod_changed) re-reads them and plays
  * the new choice or volume once as a preview, so no UI reload is needed.
@@ -211,11 +210,16 @@ int tg_mod_init(const tg_host *host) {
     g_volume = read_volume();
     g_all = read_all();
 
-    /* C++ members of DJI's BuzzerManager (libapp_util.so), by their mangled names;
-     * absent on Goggles 2, where only the audio_play path applies */
+    const char *layout = getenv("TG_LAYOUT");
+    int data_layout = layout && !strcmp(layout, "data");
+    /* C++ members of DJI's BuzzerManager (libapp_util.so), by their mangled names. Goggles 2's
+     * BuzzerManager::playBack is a no-op stub; its UI uses the audio_play WAV path, so do not
+     * start the melody worker or claim buzzer support there. */
     g_instance = (get_instance_fn)dlsym(RTLD_DEFAULT, "_ZN13BuzzerManager11getInstanceEv");
     g_play_back = (play_back_fn)dlsym(RTLD_DEFAULT, "_ZN13BuzzerManager8playBackEiii");
-    if (!g_instance || !g_play_back) {
+    if (data_layout) {
+        TG_LOG(H, TG_INFO, "Goggles 2: audio_play WAV path; melody sets are not available, Off mutes WAVs");
+    } else if (!g_instance || !g_play_back) {
         TG_LOG(H, TG_WARN, "DJI's buzzer API not found; buzzer sounds stay stock");
     } else {
         pthread_condattr_t ca;

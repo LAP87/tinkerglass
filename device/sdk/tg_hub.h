@@ -95,7 +95,8 @@ enum tg_hub_topic {
 #define TG_HUB_E_FULL (-4)         /* too many clients */
 #define TG_HUB_E_UNAVAILABLE (-5)  /* event: the hardware can't be started now (in use by DJI's own
                                       software, or the bus is not ready); the hub retries while
-                                      you stay subscribed */
+                                      you stay subscribed. On Goggles 2's data layout the IMU stream
+                                      is unsupported and the hub does not retry */
 #define TG_HUB_E_FAILED (-6)       /* event: the provider failed; the hardware was stopped and the
                                       hub starts it again while you stay subscribed */
 #define TG_HUB_E_NOHUB (-7)        /* helper: no hub listening (no session, or not reachable) */

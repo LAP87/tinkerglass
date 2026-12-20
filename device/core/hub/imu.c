@@ -28,7 +28,8 @@
  * Helper exit codes: 0 stopped (or never started), 3 not available (nothing was started),
  * 5 the stop was not acknowledged; anything else counts as a crash. After a failure the next
  * helper starts 2 s later, doubling up to 60 s while subscribers wait; a helper whose samples
- * flow resets that.
+ * flow resets that. Goggles 2's data layout has no media_service/media_player route, so the
+ * provider marks the stream unavailable without spawning a helper or retrying.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -93,6 +94,12 @@ static void on_packet(const uint8_t *d, uint32_t len) {
     if (write(HELPER_OUT, &s, sizeof s) < 0 && errno == EPIPE) h_exit = 1;
 }
 
+/* Goggles 2's data layout has no MCU attitude provider (no media_service/media_player route). */
+static int layout_data(void) {
+    const char *l = getenv("TG_LAYOUT");
+    return l && !strcmp(l, "data");
+}
+
 static void h_start(void) {
     if (!h_started) {
         /* before the first start: if this process and the hub both die, the next hub (or tgd
@@ -130,6 +137,10 @@ static void h_tick(void) {
 int imu_helper_main(void) {
     prctl(PR_SET_PDEATHSIG, SIGTERM);        /* the hub died: stop */
     if (getppid() == 1) return 0;            /* it is gone already: start nothing */
+    if (layout_data()) {
+        tgc_log('W', "hub.imu", "MCU attitude stream not available on Goggles 2 (no media_service/media_player route)");
+        return 3;
+    }
     setsid();                                /* a kill of the hub's process group spares us */
     signal(SIGPIPE, SIG_IGN);
     fcntl(HELPER_OUT, F_SETFL, fcntl(HELPER_OUT, F_GETFL) | O_NONBLOCK);
@@ -200,6 +211,9 @@ static pid_t g_helper, g_stopper;
 static int g_ctl = -1;                       /* helper's control pipe; closing it = stop */
 static int g_smp = -1;                       /* helper's samples */
 static int g_wanted;
+static int g_unsupported;                   /* data layout: Goggles 2 has no MCU attitude stream */
+static int g_unavail_once;                  /* tell a new subscriber once, after the subscribe reply */
+static int g_logged_unsupported;
 static int g_asked;                          /* we closed the control pipe: the exit is ordered */
 static int64_t g_next_spawn, g_stopper_deadline, g_helper_since;
 static uint32_t g_published;
@@ -327,10 +341,23 @@ static void imu_init(void) {
     if (tgc_exists(p)) run_stopper("an earlier helper may have left the MCU stream on");
 }
 
-static void imu_start(void) { g_wanted = 1; }
+static void imu_start(void) {
+    g_wanted = 1;
+    if (layout_data()) {
+        g_unsupported = 1;
+        g_unavail_once = 1;
+        if (!g_logged_unsupported++) {
+            tgc_log('W', "hub.imu", "MCU attitude stream not available on Goggles 2 (no media_service/media_player route)");
+        }
+    }
+}
 
 static void imu_stop(void) {
     g_wanted = 0;
+    if (g_unsupported) {
+        g_unavail_once = 0;
+        return;
+    }
     if (g_ctl >= 0) {
         close(g_ctl);                        /* the helper sends the stop and exits */
         g_ctl = -1;
@@ -357,6 +384,13 @@ static void imu_readable(void) {
 
 static void imu_tick(int64_t now) {
     reap_stopper(0);
+    if (g_unsupported) {
+        if (g_unavail_once && g_wanted) {
+            g_unavail_once = 0;
+            hub_event(TG_HUB_TOPIC_IMU, TG_HUB_E_UNAVAILABLE);
+        }
+        return;
+    }
     if (g_helper > 0) {
         int st;
         if (waitpid(g_helper, &st, WNOHANG) == g_helper && helper_gone(st, 0))

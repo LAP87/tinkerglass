@@ -4,9 +4,10 @@
  * The tap is not a button event: the MCU reports it on the message bus (key code 10 from
  * imu:2), and UserInputManager::handleUserInput in libapp_util.so calls
  * VstManager::triggerNormalVstToggleRequest or, with the virtual liveview,
- * VirtualLvManager::triggerVirtualToggleRequestByIMU. Both calls go through the library's own
- * GOT (bind-now), so pointing those two slots at a filter catches every tap and nothing else
- * that opens Real View.
+ * VirtualLvManager::triggerVirtualToggleRequestByIMU. Goggles 2 has only the VstManager path:
+ * handleUserInput calls VstManager::handleUserInputByTappingImu, which tail-calls
+ * triggerVstToggleRequest. The calls go through the library's own GOT (bind-now), so pointing
+ * those slots at a filter catches every tap and nothing else that opens Real View.
  *
  * With the setting off a tap is dropped while Real View is closed; a tap that would close it
  * still goes through, so nobody is stuck in it.
@@ -28,6 +29,7 @@
 #define DT_SYM_VST_INSTANCE "_ZN10VstManager11getInstanceEv"
 #define DT_SYM_VST_STATE "_ZNK10VstManager11getVstStateEv"
 #define DT_SYM_VST_TOGGLE "_ZN10VstManager29triggerNormalVstToggleRequestEv"
+#define DT_SYM_VST_G2_TAP "_ZN10VstManager27handleUserInputByTappingImuEv"
 #define DT_SYM_VLV_TOGGLE "_ZN16VirtualLvManager32triggerVirtualToggleRequestByIMUEv"
 
 /* A tap passes when the setting allows it, or when it would close Real View. */

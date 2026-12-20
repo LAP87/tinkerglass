@@ -225,6 +225,26 @@ describe("hub: IMU provider", () => {
     assert.match(log(r), /stopper done/);
   });
 
+  test("Goggles 2 data layout: IMU is unavailable, no helper or MCU traffic", async () => {
+    const r = makeRoot({ TG_LAYOUT: "data" });
+    const h = await startHub(r);
+    const a = client(r, "a", "hold");
+    await until(() => /event -5/.test(a.out()), 3000, "TG_HUB_E_UNAVAILABLE on G2");
+    assert.deepEqual(mcuLog(r), [], "neither start nor stop");
+    assert.equal(marker(r), false);
+    assert.match(log(r), /MCU attitude stream not available on Goggles 2/);
+    assert.doesNotMatch(log(r), /helper pid/);
+    await sleep(2500);
+    assert.deepEqual(mcuLog(r), []);
+    assert.equal(starts(r), 0);
+    a.p.kill("SIGKILL");
+    await stopHub(h);
+    assert.deepEqual(mcuLog(r), []);
+    const helper = spawnSync(HUB, ["--imu-helper"], { env: r.env, encoding: "utf8" });
+    assert.equal(helper.status, 3);
+    assert.deepEqual(mcuLog(r), []);
+  });
+
   test("test:3 unavailable: nothing is started, subscribers hear why, the hub retries", async () => {
     const r = makeRoot({ TG_TEST_IMU: "unavailable" });
     const h = await startHub(r);

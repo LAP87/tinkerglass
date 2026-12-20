@@ -27,6 +27,7 @@ Newest first.
 
 ### Fixed
 
+- Goggles 2 parity: `core.display`'s double-tap filter patches the G2 `VstManager::handleUserInputByTappingImu` slot, `background` resolves the G2 `ZV900Resources_GetBackgroundExternalBitmap` getter, `core.link` is skipped in the data layout (no USB mode), and `core.hub` reports the IMU stream as unavailable on G2 without spawning a helper or retrying. `sounds` no longer starts its melody worker on G2 (its `BuzzerManager::playBack` is a stub; the UI uses `audio_play`), and docs/tests cover the G2 paths.
 - Host: resolve installed mod panels, local mod files and panel assets under the connected model's version root, so Goggles 2 reads them from `/data/tinkerglass` instead of `/vendor/tinkerglass`; the Developer page names the G2 data root.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.

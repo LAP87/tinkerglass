@@ -206,9 +206,10 @@ Result:
   tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id `0x02`, key code
   10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls
   `VstManager::triggerNormalVstToggleRequest` or, in the virtual liveview,
-  `VirtualLvManager::triggerVirtualToggleRequestByIMU`, both through that library's GOT. core.display
-  points the two slots at a filter that drops a tap while the setting is off and Real View is
-  closed; a tap that would close it passes. The same message from a `test:7` client
+  `VirtualLvManager::triggerVirtualToggleRequestByIMU`, both through that library's GOT. On
+  Goggles 2 the single call is `VstManager::handleUserInputByTappingImu` (which tail-calls
+  `triggerVstToggleRequest`). core.display points the slot(s) at a filter that drops a tap
+  while the setting is off and Real View is closed; a tap that would close it passes. The same message from a `test:7` client
   (`dji_mb_ctrl -S test -R diag -g 28 -t 0 -s 0x53 -c 2 -a 40 000000000000000000000000000300010a0000`)
   is a tap for tests. DJI opens Real View only while the proximity sensor sees a head.
 
@@ -441,7 +442,7 @@ program. Video is the only interface with its own purpose. Values: `contract/dev
 
 ### Control link
 
-`core.link` (`tinkerglass_link`, started by `tgd` with every session) serves control 0 and 1 with
+`core.link` (`tinkerglass_link`, started by `tgd` with every session except the Goggles 2 data layout, where the USB mode and its endpoints are unavailable) serves control 0 and 1 with
 the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto)
 (protobuf in a small frame, one message per bulk transfer; nanopb on the goggles, ts-proto's
 generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `./tg dev proto`
@@ -635,7 +636,10 @@ validated on hardware):
   the session run the stopper when they find it). Only the two fixed payloads ever reach
   `imu:2` (`mcu.h` has nothing else). `tinkerglass_hub -Z` by hand sends the stop unless a hub
   runs (that hub owns the stream; a stop from outside would break its clients); `-f` sends it
-  anyway.
+  anyway. On Goggles 2 (`TG_LAYOUT=data`) there is no `media_service/media_player` route and no
+  MCU quaternion stream: the provider reports `TG_HUB_E_UNAVAILABLE` once per subscriber
+  without spawning a helper, starting the stream or retrying. The GFLY userspace file is not a
+  DUSS provider and is not used by the hub.
 
 ### Backgrounds
 
@@ -661,8 +665,10 @@ new choice or upload (every 0.5 s), then has
 `core.display` run the home bitmap's `Reload` on the UI thread (`ui_post`, display API v2:
 Embedded Wizard state may only be touched there; `core.display` runs queued functions after
 `EwProcessSignals` in the UI's main loop). `stat` of the stock path is redirected too, so the
-image loader's cache key changes with the picture. Without the symbols (another firmware) a
-choice shows after the next UI start.
+image loader's cache key changes with the picture. The bitmap getter symbol differs by UI
+firmware: `ZV902Resources_GetBackgroundExternalBitmap` on Goggles 3 and
+`ZV900Resources_GetBackgroundExternalBitmap` on Goggles 2, resolved with a fallback; without
+either symbol (another firmware) a choice shows after the next UI start.
 
 ### Sounds
 
@@ -704,12 +710,14 @@ never silent. Nothing in `dji_glasses` calls libapp_util's direct-PWM helpers
 
 Goggles 2's UI takes another path: it plays WAV files in `/system/etc/audio` through
 `audio_play(type, wav, sync, …)` in `libapp_util.so` (the inactivity warning is
-`23-WarnDeepSleep.wav`) and has no `buzzer.json` for the buzzer sets. `sounds` also interposes
-`audio_play`: under Off it returns success without calling DJI's audio manager — every WAV when
-Apply to all sounds is on, only the click WAVs when it is off; other choices and the volume
-pass the WAV path through untouched. The audio muting path activates even when the buzzer API
-is absent; the worker thread and previews exist only with the buzzer API. The audio service's
-boot chime (`AudioService::PlayBootMusic`) is separate and is not part of this mod.
+`23-WarnDeepSleep.wav`). The library still contains `BuzzerManager` and `buzzer.json`, but
+`BuzzerManager::playBack` is a no-op stub on G2 and the UI does not use it for clicks, so the
+melody sets have no path there. `sounds` interposes `audio_play` and, in the G2 data layout,
+does not start the melody worker: under Off it returns success without calling DJI's audio
+manager — every WAV when Apply to all sounds is on, only the click WAVs when it is off; other
+choices and the volume pass the WAV path through untouched. The audio muting path activates
+even when the buzzer API is absent. The audio service's boot chime
+(`AudioService::PlayBootMusic`) is separate and is not part of this mod.
 
 ### Remote access (people and agents)
 

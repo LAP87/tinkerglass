@@ -2,6 +2,7 @@
 // decoder, jpeg.ts; the web app shows the same files), the choice from the settings (choice.h) and the
 // settings schema.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { hostC } from "../../../host/testing.ts";
@@ -109,6 +110,15 @@ test("choice: settings from mod 2.x keep showing what they showed", () => {
   assert.equal(decide("-", true), "mine");
   assert.equal(decide("0", true), "stock", "background off");
   assert.equal(decide("1", false), "tinkerglass", "never uploaded: the new default");
+});
+
+test("live refresh resolves the G2 ZV900 bitmap getter when the G3 ZV902 one is absent", () => {
+  const lib = join(TMP, "libg2bitmap.so"), bin = join(TMP, "g2symbols");
+  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-shared", "-fPIC", "-o", lib,
+    resolve(HERE, "symbols_lib.c")]);
+  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-o", bin,
+    resolve(HERE, "symbols_driver.c"), "-ldl"]);
+  assert.equal(execFileSync(bin, [lib]).toString().trim(), "42");
 });
 
 test("a preset's file is assets/<slug>.jpg below the mod's installed files", () => {

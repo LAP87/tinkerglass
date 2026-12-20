@@ -15,8 +15,9 @@
  * picture would defeat.
  *
  * Live: the home image shows a singleton bitmap object
- * (ZV902ResourcesBackgroundExternBitmap, what ZV902Resources_GetBackgroundExternalBitmap
- * returns). Its Reload (DuBitmapExternBitmap_Reload) posts a new load request for the same
+ * (ZV902ResourcesBackgroundExternBitmap on Goggles 3, ZV900ResourcesBackgroundExternBitmap on
+ * Goggles 2, what the matching *_GetBackgroundExternalBitmap getter returns). Its Reload
+ * (DuBitmapExternBitmap_Reload) posts a new load request for the same
  * name; when the image loader is done, the bitmap is swapped and the image repaints. The
  * loader's change notice (tg_mod_changed) brings a new choice or a new uploaded picture, and
  * core.display runs the Reload on the UI thread (Embedded Wizard is not thread-safe). `stat`
@@ -41,6 +42,7 @@
 
 #include <dlfcn.h>
 
+#include "bitmap.h"
 #include "choice.h"
 #include "tg.h"
 
@@ -238,8 +240,8 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
     g_choice = decide();
     g_stamp = mine_stamp();
     log_choice(g_choice);
-    g_get_bitmap = (get_bitmap_fn)dlsym(RTLD_DEFAULT, "ZV902Resources_GetBackgroundExternalBitmap");
-    g_reload = (reload_fn)dlsym(RTLD_DEFAULT, "DuBitmapExternBitmap_Reload");
+    g_get_bitmap = (get_bitmap_fn)bg_lookup_bitmap_getter((bg_sym_fn)dlsym, RTLD_DEFAULT);
+    g_reload = (reload_fn)dlsym(RTLD_DEFAULT, BG_BITMAP_RELOAD);
     if (!g_get_bitmap) g_reload = NULL;
     g_display = H->service_get(TG_SERVICE_DISPLAY, 2);
     if (!g_reload || !g_display)

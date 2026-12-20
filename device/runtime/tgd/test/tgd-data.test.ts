@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeMem } from "./hostbuild.ts";
+import { FAKE_LINK, fakeMem } from "./hostbuild.ts";
 import {
   CACHE, makeRoot, type Root, stage, tgd, read, ctl, triggerFiles, triggerPresent,
   remounts, session, exited, until, memWord, describe, test,
@@ -183,6 +183,23 @@ describe("data layout", () => {
       await exited(c);
     }
     assert.ok(ctl(r).includes("dji.glasses_service 1"), ctl(r));
+  });
+
+  test("the data layout does not start core.link (no USB mode)", async () => {
+    const r = g2Root();
+    assert.equal(tgd(r, "commit", stage(r, { rc: false, link: FAKE_LINK })).ok, true);
+    const c = session(r, "start");
+    try {
+      await until(() => read(r, "ui.log").includes("start"));
+      await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes("link not started"));
+    } finally {
+      assert.equal(tgd(r, "stop").ok, true);
+      await exited(c);
+    }
+    assert.equal(read(r, "link.log"), "", "no link process was started");
+    const log = read(r, "data/tinkerglass/log/tinkerglass.log");
+    assert.match(log, /link not started: the USB mode is not available in the data layout \(Goggles 2\)/);
+    assert.doesNotMatch(log, /link started/);
   });
 
   test("boot switches the G2 SELinux word from enforce to permissive and starts without a boot rc", async () => {
