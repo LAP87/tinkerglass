@@ -1,5 +1,5 @@
 import { sha256Hex, type FileEntry } from "../bundle.ts";
-import { device } from "../contract.ts";
+import { device, versionRoot } from "../contract.ts";
 import { shq, shOk, type Device } from "../device.ts";
 import type { GitHubRelease } from "../github-mod.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
@@ -33,13 +33,14 @@ function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
 
 /** Read the indexed release identities of the current installed set. Legacy mods have no release identity. */
 export async function readInstalledMods(dev: Device): Promise<InstalledMods | null> {
-  return readInstalledModsFrom(() => status(dev), (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`));
+  return readInstalledModsFrom(() => status(dev), (path, limit) => shOk(dev, `head -c ${limit + 1} ${shq(path)}`), versionRoot(dev.firmware));
 }
 
 /** Read the same snapshot over a control link or another bounded, read-only transport. */
 export async function readInstalledModsFrom(
   readStatus: () => Promise<TgdStatus | null>,
   readText: (path: string, limit: number) => Promise<string>,
+  rootBase = device.paths.vendor_root,
 ): Promise<InstalledMods | null> {
   const bounded = async (path: string, limit: number): Promise<string> => {
     const text = await readText(path, limit);
@@ -53,7 +54,7 @@ export async function readInstalledModsFrom(
   if (!current.dir || !/^v[A-Za-z0-9._+-]{1,63}-[0-9a-f]{8}$/.test(current.dir) ||
       !current.version || !Array.isArray(current.mods))
     throw new Error("invalid installed status");
-  const root = `${device.paths.vendor_root}/${current.dir}`;
+  const root = `${rootBase}/${current.dir}`;
   const index = await bounded(`${root}/${device.files.index}`, (device.limits.max_files + 256) * 1024);
   const files = new Map<string, { hash: string; size: number; mode: string; label: string }>();
   const indexMods: { id: string; version: string; kind: string }[] = [];

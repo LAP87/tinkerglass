@@ -1,5 +1,5 @@
 // Client for the on-device tgd binary (all commands print one JSON object).
-import { TGD, device } from "./contract.ts";
+import { TGD, device, tgdPath } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
 
 export interface TgdStatus {
@@ -41,8 +41,20 @@ export interface TgdStatus {
 
 export type TgdResult = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
-export async function tgd(dev: Device, args: string, bin = TGD): Promise<TgdResult> {
-  const r = await dev.sh(`${bin} ${args} 2>&1`);
+/** Environment prefix for a Goggles 2 data-only runtime invocation (empty on the versioned backend). */
+export function tgdEnv(dev: Device): string {
+  return dev.firmware?.installLayout === "data"
+    ? `TG_LAYOUT=data TG_CURRENT_DIR=${shq(device.paths.data_current)} ` : "";
+}
+
+/** Full shell command for a tgd call on the connected model (`bin` overrides the installed binary,
+ *  e.g. a staged or salvaged copy). */
+export function tgdCmd(dev: Device, args: string, bin?: string): string {
+  return `${tgdEnv(dev)}${bin ?? tgdPath(dev.firmware)} ${args}`;
+}
+
+export async function tgd(dev: Device, args: string, bin?: string): Promise<TgdResult> {
+  const r = await dev.sh(`${tgdCmd(dev, args, bin)} 2>&1`);
   const line = r.out.trim().split("\n").filter((l) => l.startsWith("{")).pop();
   // a config reply carries passwords: never repeated in an error, whole or cut short
   const raw = args.startsWith("config") ? "" : r.out.trim().slice(-200);
@@ -54,7 +66,7 @@ export async function tgd(dev: Device, args: string, bin = TGD): Promise<TgdResu
   }
 }
 
-export async function tgdOk(dev: Device, args: string, bin = TGD): Promise<Record<string, unknown>> {
+export async function tgdOk(dev: Device, args: string, bin?: string): Promise<Record<string, unknown>> {
   const r = await tgd(dev, args, bin);
   if (!r.ok) throw new Error(r.error);
   return r;
@@ -63,7 +75,8 @@ export async function tgdOk(dev: Device, args: string, bin = TGD): Promise<Recor
 /** null when tinkerglass is not installed (no tgd on the goggles). */
 export async function status(dev: Device): Promise<TgdStatus | null> {
   // one round trip: whether tgd is there, and its status
-  const r = await dev.sh(`if [ -x ${shq(TGD)} ]; then ${TGD} status 2>&1; else echo ${NO_TGD}; fi`);
+  const bin = tgdPath(dev.firmware);
+  const r = await dev.sh(`if [ -x ${shq(bin)} ]; then ${tgdCmd(dev, "status", bin)} 2>&1; else echo ${NO_TGD}; fi`);
   if (r.out.includes(NO_TGD)) return null;
   const line = r.out.trim().split("\n").filter((l) => l.startsWith("{")).pop();
   if (!line) throw new Error(`tgd status: no answer (${r.out.trim().slice(-200) || `exit ${r.code}`})`);
@@ -95,6 +108,12 @@ export async function journal(dev: Device, text: string): Promise<void> {
  * knows our service after the boot trigger made it parse the rc, and `setprop` reports success
  * either way, so `ctl.start` is no path here. */
 export async function start(dev: Device): Promise<void> {
+  if (dev.firmware?.installLayout === "data") {
+    // Goggles 2: the root ADB shell already runs as root; the data-only session does not use
+    // runcon or the Goggles 3 dji_services domain.
+    await tgdOk(dev, "start --detach");
+    return;
+  }
   await tgdOk(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
 }
 
@@ -104,6 +123,8 @@ export async function start(dev: Device): Promise<void> {
  * about three seconds later, which ends this ADB connection: the goggles come back as the same
  * USB device with the control interfaces, and stay in the mode until the next power-cycle. */
 export async function switchUsb(dev: Device): Promise<{ switching: boolean }> {
+  if (dev.firmware?.installLayout === "data")
+    throw new Error("tinkerglass USB mode is not available on the Goggles 2 data-only runtime");
   const r = await tgd(dev, "usb switch", `runcon ${device.init.session_domain} ${TGD}`);
   if (!r.ok) throw new Error(r.error);
   return { switching: r.switching === true };

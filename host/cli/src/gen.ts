@@ -72,6 +72,10 @@ export function genHeader(): string {
   }
   const bypass = (device.keys as Record<string, { code: number }>)[device.bypass_key];
   L.push(`#define TG_BYPASS_KEY_CODE ${bypass.code}`);
+  const keysG2 = (device as unknown as { keys_g2: Record<string, Record<string, string | number>> }).keys_g2;
+  for (const [k, v] of Object.entries(keysG2)) {
+    for (const [f, x] of Object.entries(v)) L.push(`#define TG_G2_KEY_${up(k)}_${up(f)} ${typeof x === "string" ? str(x) : x}`);
+  }
   L.push("");
   L.push("", "/* usb: DJI's ids and modes, and the tinkerglass USB mode */");
   for (const [k, v] of Object.entries(device.usb)) {
@@ -81,6 +85,7 @@ export function genHeader(): string {
   }
   L.push("");
   L.push(...selinuxDefines(), "");
+  L.push(...g2SelinuxDefines(), "");
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);
   L.push("");
@@ -124,6 +129,29 @@ function selinuxDefines(): string[] {
     `#define TG_SELINUX_ENFORCE_OFFSET ${firmware.selinux_enforce_offset}`,
     `#define TG_SELINUX_SIGNATURE_COUNT ${firmware.selinux_signature.length}`,
     `#define TG_SELINUX_SIGNATURE { ${firmware.selinux_signature.map(hex).join(", ")} }`,
+  ];
+}
+
+function g2SelinuxDefines(): string[] {
+  const g2 = (firmware as { g2?: { selinux?: { builds?: Record<string, { address: string; width: number; enforce: number; permissive: number }> } } }).g2;
+  const entries = Object.entries(g2?.selinux?.builds ?? {});
+  if (!entries.length) return ["/* Goggles 2 SELinux: no build-scoped switch known */"];
+  const validBuild = (b: string) => /^[0-9]+(\.[0-9]+){3}$/.test(b);
+  const hex = (v: string) => { if (!/^0x[0-9a-f]+$/i.test(v)) throw new Error(`contract firmware: bad G2 SELinux address ${v}`); const n = Number.parseInt(v, 16); if (!Number.isSafeInteger(n) || n > 0xffffffff) throw new Error(`contract firmware: bad G2 SELinux address ${v}`); return `${v}u`; };
+  const q = (s: string) => JSON.stringify(s);
+  for (const [build, cfg] of entries) {
+    if (!validBuild(build)) throw new Error(`contract firmware: bad G2 build ${build}`);
+    if (cfg.width !== 32) throw new Error(`contract firmware: G2 SELinux width must be 32 on ${build}`);
+    if (!Number.isInteger(cfg.enforce) || !Number.isInteger(cfg.permissive) || cfg.enforce < 0 || cfg.enforce > 0xffffffff || cfg.permissive < 0 || cfg.permissive > 0xffffffff)
+      throw new Error(`contract firmware: bad G2 SELinux values on ${build}`);
+  }
+  return [
+    "/* Goggles 2 SELinux: a build-scoped 32-bit selinux_enforcing word */",
+    `#define TG_G2_SELINUX_BUILD_COUNT ${entries.length}`,
+    `#define TG_G2_SELINUX_BUILDS { ${entries.map(([b]) => q(b)).join(", ")} }`,
+    `#define TG_G2_SELINUX_ADDRS { ${entries.map(([, c]) => hex(c.address)).join(", ")} }`,
+    `#define TG_G2_SELINUX_ENFORCE { ${entries.map(([, c]) => `${c.enforce}u`).join(", ")} }`,
+    `#define TG_G2_SELINUX_PERMISSIVE { ${entries.map(([, c]) => `${c.permissive}u`).join(", ")} }`,
   ];
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { addBrowserRepository } from "#web/mod-proxy.ts";
+  import { device } from "#core/contract.ts";
   import { app } from "#web/app.svelte.ts";
   import ErrorNote from "./ErrorNote.svelte";
   import type { KnownMod } from "#core/mod/proxy.ts";
@@ -22,7 +23,8 @@
     try {
       busy = true;
       onbusychange(true);
-      const mods = await addBrowserRepository(url, sources, app.fw?.version ?? "", app.bundle?.meta.sdk, app.allowUntrusted);
+      const mods = await addBrowserRepository(url, sources, app.fw?.version ?? "", app.bundle?.meta.sdk, app.allowUntrusted,
+        app.fw?.platform ?? device.platform);
       onadd(mods);
       url = "";
     } catch (e) {

@@ -1,7 +1,7 @@
 // Install, update (= reinstall), "try" (RAM until reboot), uninstall.
 // The same code runs in the web app and in `tg install` / `tg dev push`.
 import type { Bundle } from "./bundle.ts";
-import { device, devPath, type FirmwareInfo } from "./contract.ts";
+import { device, devPath, versionRoot, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
@@ -96,7 +96,8 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
     allocated = true;
     await upload(dev, stage, plan, opts);
     opts.step?.("commit");
-    opts.log(ram ? "installing into RAM…" : "installing (atomic swap, /vendor read-only afterwards)…");
+    opts.log(ram ? "installing into RAM…" : opts.firmware.installLayout === "data"
+      ? "installing (atomic swap under /data/tinkerglass)…" : "installing (atomic swap, /vendor read-only afterwards)…");
     const commit = await tgd(dev, `commit ${shq(stage)}${ram ? " --ram" : ""}`, `${stage}/files/${device.files.tgd}`);
     if (!commit.ok) throw new Error(`install failed: ${commit.error}`);
     return commit;
@@ -117,6 +118,7 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
  * rc not loadable) the old one comes back unchanged. */
 export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
   requirePermissive(dev);
+  if (dev.firmware?.installLayout === "data") throw new Error("tinkerglass USB mode is not available on the Goggles 2 data-only runtime");
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
   try {
@@ -165,6 +167,7 @@ export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
 export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+  if (dev.firmware?.installLayout === "data") return dev;
   return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
 }
 
@@ -172,6 +175,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   const { log } = opts;
   const ram = opts.target === "ram";
   requireSupportedPlatform(dev);
+  if (ram && opts.firmware.installLayout === "data")
+    throw new Error("a RAM install is not supported on the Goggles 2 data-only runtime");
   opts.step?.("check");
   // boot start only where the contract knows a boot trigger; the rc itself is
   // installed either way and is inert until `tgd arm`
@@ -179,7 +184,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   if (sel.bootStart && !ram && !opts.firmware.bootStart)
     log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
   if (ram && sel.bootStart) log("a RAM install cannot start at boot; installing without boot start");
-  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
+  const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version, opts.firmware.platform);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
   if (ram && !fitsRamInstall(plan))
@@ -187,7 +192,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   for (const w of plan.warnings) log(`warning: ${w}`);
   requirePermissive(dev);
   await opts.preflight?.();
-  const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
+  const legacy = opts.replaceNatartos && opts.firmware.installLayout !== "data" ? await detectLegacy(dev) : null;
   // natartos never starts by itself (no init script); a running one was started from a shell
   if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
   const before = await status(dev);
@@ -201,7 +206,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // when tgd itself changes: the running tgd stays until the next start.
   // The USB switch (below) ends sessions started from the shell, so with it the session is
   // stopped here, as for any install that cannot switch in place.
-  const wantUsb = !ram && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active && !before.usb.restart : true);
+  const wantUsb = !ram && opts.firmware.installLayout !== "data" && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active && !before.usb.restart : true);
   if (opts.usbSwitch && before?.usb?.restart) log(USB_RESTART);
   const switching = before?.session.running && !wantUsb ? await canSwitch(dev, before, plan, ram, log) : false;
   // otherwise stop it now, not after the upload: the stock UI this brings back settles meanwhile
@@ -218,6 +223,14 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     const error = "version committed, but this tgd did not return an install ID; not starting, settling or reverting it";
     log(error);
     return { ok: false, plan, status: await status(dev).catch(() => null), rolledBack: false, error };
+  }
+  // Goggles 2 defaults to silence: if Sounds was installed without stored settings, start at Off/Apply to all.
+  if (opts.firmware.installLayout === "data" && plan.mods.some((m) => m.manifest.id === "sounds")) {
+    const cfg = `${device.paths.config}/sounds.conf`;
+    if ((await dev.sh(`[ -e ${shq(cfg)} ]`)).code !== 0) {
+      try { await tgdOk(dev, `config set sounds ${shq("sound=Off")} ${shq("all=1")}`); }
+      catch (e) { log(`warning: could not default Sounds to Off: ${e instanceof Error ? e.message : e}`); }
+    }
   }
   const receipt = `${shq(plan.dir)} ${shq(String(commit.install_id))}`;
   const previous = typeof commit.previous === "string" ? commit.previous : null;
@@ -362,7 +375,7 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
     const hex = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const copy = shq(`${LOCAL_TMP}/tinkerglass-tgd.${hex}`);
     try {
-      await shOk(dev, `cp ${shq(`${device.paths.vendor_root}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`);
+      await shOk(dev, `cp ${shq(`${versionRoot(dev.firmware)}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`);
       r = await tgdOk(dev, args, copy);
     } finally {
       await removeLocalTmp(dev);   // the copy too
@@ -381,7 +394,7 @@ async function removeLocalTmp(dev: Device): Promise<void> {
 
 /** The version dirs on /vendor and whether each still has an executable tgd. */
 async function versionDirs(dev: Device): Promise<{ name: string; tgd: boolean }[]> {
-  const r = await dev.sh(`for d in ${shq(device.paths.vendor_root)}/v*; do [ -d "$d" ] && { [ -x "$d"/${shq(device.files.tgd)} ] && echo "x \${d##*/}" || echo "- \${d##*/}"; }; done`);
+  const r = await dev.sh(`for d in ${shq(versionRoot(dev.firmware))}/v*; do [ -d "$d" ] && { [ -x "$d"/${shq(device.files.tgd)} ] && echo "x \${d##*/}" || echo "- \${d##*/}"; }; done`);
   return r.out.split("\n").map((l) => /^([x-]) (v[A-Za-z0-9._+-]+)$/.exec(l)).filter((m) => !!m).map((m) => ({ name: m[2], tgd: m[1] === "x" }));
 }
 

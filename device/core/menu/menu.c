@@ -69,6 +69,7 @@ typedef void *(*new_obj_fn)(void *vmt, int dummy);
 #define EW_FMT_RGBA 0
 
 static const tg_host *H;
+static int g_data_layout;   /* TG_LAYOUT=data: Goggles 2 EW object layout (data source at +0x240) */
 static reload_fn g_orig_reload;
 static void *g_more_menu_vmt;
 static add_item_fn g_add_item;
@@ -212,7 +213,8 @@ static void build_app_env(void) {
     int k = 0;
     for (int i = 0; i < n; i++)
         if (strncmp(environ[i], "LD_PRELOAD=", 11) &&
-            (strncmp(environ[i], "TG_", 3) || !strncmp(environ[i], "TG_CURRENT_DIR=", 15))) g_app_env[k++] = environ[i];
+            (strncmp(environ[i], "TG_", 3) || !strncmp(environ[i], "TG_CURRENT_DIR=", 15) ||
+             !strncmp(environ[i], "TG_LAYOUT=", 10))) g_app_env[k++] = environ[i];
 }
 
 /* by: "menu" for a tap, "request" for a launch request; the app reads it as TG_LAUNCHED_BY */
@@ -377,6 +379,12 @@ static void *make_icon(int w, int h, const unsigned char *src) {
 static void *g_fake_vmt[64];
 static int zero_count(void *o) { (void)o; return 0; }
 
+/* Goggles 2's MxBindableAbstractMenu keeps the data source at +0x240 (G3: +0x248), and its
+ * item/action objects are smaller (0x98 / 0x30) than the G3 ones the old copies assumed. */
+static void *menu_data_self(void *self) {
+    return (void *)((unsigned long *)self)[g_data_layout ? 72 : 73];
+}
+
 /* add_stock: DJI's own entries go in after ours (the stock Reload was run without them). */
 static void inject(void *self, void *menudata, int add_stock) {
     if (!g_nslots || !g_add_item || !g_new_str) return;
@@ -400,7 +408,8 @@ static void inject(void *self, void *menudata, int add_stock) {
         slot_t *s = &g_slots[i];
         if (!in_more_menu(s)) continue;
         /* clone the template action; slot_obj → our slot, slot_fn → on_tap */
-        if (tmpl[4]) memcpy(s->act_data, (void *)tmpl[4], 64);
+        memset(s->act_data, 0, sizeof s->act_data);
+        if (tmpl[4]) memcpy(s->act_data, (void *)tmpl[4], g_data_layout ? 48 : 64);
         ((unsigned long *)s->act_data)[4] = (unsigned long)s;
         ((unsigned long *)s->act_data)[5] = (unsigned long)on_tap;
         void *name = g_new_str(s->label);              /* EW GC frees them */
@@ -408,7 +417,8 @@ static void inject(void *self, void *menudata, int add_stock) {
         if (sub) ((unsigned long *)s->act_data)[6] = (unsigned long)sub;
         int w = 0, h = 0;
         void *icon = s->icon[0] && load_icon(s->icon, &w, &h) ? make_icon(w, h, g_icon_buf) : make_icon(iw, ih, NULL);
-        memcpy(s->item_data, tmpl, 256);
+        memset(s->item_data, 0, sizeof s->item_data);
+        memcpy(s->item_data, tmpl, g_data_layout ? 0x98 : 256);
         unsigned long *d = (unsigned long *)s->item_data;
         d[4] = (unsigned long)s->act_data;
         d[16] = (unsigned long)name;
@@ -422,8 +432,12 @@ static void inject(void *self, void *menudata, int add_stock) {
             void *it = get_item(menudata, i);
             if (it) g_add_item(self, it);       /* what the stock Reload does for each item */
         }
-    if (g_set_noi) g_set_noi(self, 0);
-    if (g_postreload) g_postreload(self);
+    /* On G2 CoreVerticalList_OnSetNoOfItems is the wrong class method for this menu and
+     * MxBindableAbstractMenu_Postreload resolves to a stub; AddItemFromData updates the list. */
+    if (!g_data_layout) {
+        if (g_set_noi) g_set_noi(self, 0);
+        if (g_postreload) g_postreload(self);
+    }
 }
 
 __attribute__((visibility("default")))
@@ -431,7 +445,7 @@ void MxBindableAbstractMenu_Reload(void *self) {
     if (!g_orig_reload) g_orig_reload = (reload_fn)dlsym(RTLD_NEXT, "MxBindableAbstractMenu_Reload");
     if (!g_orig_reload) return;
     if (!g_more_menu_vmt || *(void **)self != g_more_menu_vmt) { g_orig_reload(self); return; }
-    void *menudata = (void *)((unsigned long *)self)[73];
+    void *menudata = menu_data_self(self);
     if (menudata && g_nslots && g_add_item && g_new_str) {
         /* Our entries go above DJI's (Wireless Streaming comes last). The stock Reload clears
          * the list and then adds the data's items in order, so run it on data that reports no
@@ -442,7 +456,7 @@ void MxBindableAbstractMenu_Reload(void *self) {
         *(void ***)menudata = g_fake_vmt;
         g_orig_reload(self);
         *(void ***)menudata = real;
-        void *now = (void *)((unsigned long *)self)[73];
+        void *now = menu_data_self(self);
         if (now) inject(self, now, now == menudata);
         return;
     }
@@ -453,6 +467,8 @@ void MxBindableAbstractMenu_Reload(void *self) {
 __attribute__((visibility("default")))
 int tg_mod_init(const tg_host *host) {
     H = host;
+    const char *layout = getenv("TG_LAYOUT");
+    g_data_layout = layout && !strcmp(layout, "data");
     g_orig_reload = (reload_fn)dlsym(RTLD_NEXT, "MxBindableAbstractMenu_Reload");
     g_more_menu_vmt = dlsym(RTLD_DEFAULT, "__vmt_DuThemedControlsMoreMenu");
     g_add_item = (add_item_fn)dlsym(RTLD_DEFAULT, "MxBindableAbstractMenu_AddItemFromData");

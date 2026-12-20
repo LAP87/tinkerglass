@@ -47,8 +47,11 @@ export async function g2SelinuxSwitch(dev: Device, fw: FirmwareInfo): Promise<Se
   return settled(dev, "Permissive");
 }
 
-/** The one sentence for a model this build does not support, before any device change. */
+/** The one sentence for a model or build this build does not support, before any device change. */
 export const platformUnsupported = (fw: FirmwareInfo): string => {
+  if (fw.platform === g2Root.platform && fw.build)
+    return `${fw.platformName} build ${fw.build} has no verified data-only runtime or SELinux switch in this build; ` +
+      `nothing was changed on the goggles.`;
   const target = platformInfo(contract.platform);
   return `${fw.platformName} (${fw.platform}) is recognized, but this build of tinkerglass has no installer or mod runtime for it yet; ` +
     `it supports ${target?.name ?? contract.platform} (${contract.platform}) only. Nothing was changed on the goggles.`;
@@ -63,8 +66,11 @@ export function requireSupportedPlatform(dev: Device): void {
  *  error of every operation that needs permissive. */
 export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
   fw && !fw.platformSupported ? platformUnsupported(fw) :
-  `SELinux stays enforcing: firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
-  "status, logs and the shell work, installing and starting the mods don't";
+  fw?.platform === g2Root.platform
+    ? `SELinux stays enforcing: Goggles 2 build ${fw.build ?? "unknown"} has no verified SELinux switch; ` +
+      "status, logs and the shell work, installing and starting the mods don't"
+    : `SELinux stays enforcing: firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
+      "status, logs and the shell work, installing and starting the mods don't";
 
 /** Once per ADB connection: records the model and firmware and, on this build's target only,
  *  makes SELinux permissive until the next reboot; `dev.permissive` is false when the switch
@@ -84,9 +90,13 @@ export async function connected(dev: Device): Promise<void> {
         const r = await dev.sh("getprop ro.dji.build.version");
         if (r.code === 0) build = r.out.trim();
       } catch { /* still recognizable, firmware unknown */ }
-      dev.firmware = g2FirmwareInfoFromBuild(build);
-      // read-only: G2 SELinux is not switched in this build yet
-      dev.permissive = (await selinuxMode(dev).catch(() => "unknown" as const)) === "Permissive";
+      const fw = g2FirmwareInfoFromBuild(build);
+      dev.firmware = fw;
+      let permissive = (await selinuxMode(dev).catch(() => "unknown" as const)) === "Permissive";
+      // A supported G2 build has a verified build-scoped switch; other builds stay read-only.
+      if (fw.platformSupported && !permissive)
+        permissive = (await g2SelinuxSwitch(dev, fw).catch(() => "unknown" as const)) === "Permissive";
+      dev.permissive = permissive;
     } else {
       dev.firmware = platformFirmwareInfo(model, null);
       dev.permissive = false;

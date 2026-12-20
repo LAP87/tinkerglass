@@ -101,7 +101,7 @@ function describe(s: TgdStatus | null): string {
     `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
       `${s.ram && s.armed ? " (from the /vendor install; the temporary install has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (temporary install: a restart brings back what is on /vendor)" : ""}`,
-    `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
+    s.vendor_ro === null ? "install: data-only under /data/tinkerglass (no /vendor writes)" : `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
   if (s.usb) lines.push(`USB mode: ${s.usb.enabled ? "on" : "off"} at boot start, ${s.usb.active ? "active now" : "not active now"}${s.usb.restart ? " (restart the goggles once: an older boot.rc is loaded)" : ""}`);
   if (s.tree && !stateUnreadable(s)) lines.push(`directories: ${s.tree} (repaired at the next start)`);
@@ -188,15 +188,15 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
       read(source, identity.tag, { sha256: identity.sha256 });
     const readLatest = (source: ModSource, selection?: { id: string; tag?: string; sha256?: string; installed?: { tag: string; sha256: string } }) =>
       read(source, selection?.tag, selection && a.flags.has("updates")
-        ? { ...selection, compatibility: { platform: device.platform, firmware: firmware.version, sdk: platform.meta.sdk } }
+        ? { ...selection, compatibility: { platform: firmware.platform, firmware: firmware.version, sdk: platform.meta.sdk } }
         : selection);
     const readLocal = (mod: NonNullable<typeof snapshot>["mods"][number]) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
       return readInstalledLocalMod(snapshot, mod, (path) => dev.pull(path));
     };
     const prepared = a.flags.has("updates")
-      ? await planMarketplaceUpdates(platform, snapshot, remove, firmware.version, readExact, readLatest, readLocal)
-      : await planMarketplace(platform, snapshot, sources, remove, firmware.version, readExact, readLatest, local, readLocal);
+      ? await planMarketplaceUpdates(platform, snapshot, remove, firmware.version, readExact, readLatest, readLocal, firmware.platform)
+      : await planMarketplace(platform, snapshot, sources, remove, firmware.version, readExact, readLatest, local, readLocal, firmware.platform);
     if (temporary && !fitsRamInstall(prepared.plan)) throw new Error("install exceeds RAM size limit");
     if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(dev)))
       throw new Error("installed set changed while preparing the preview");
@@ -392,7 +392,11 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const dev = await connectDevice(serial(a));
   const bundle = await loadBundle(a, out, hasLocalMods, localNames.length > 0);
   const fw = deviceFirmware(dev);
-  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
+  if (fw.installLayout === "data" && target === "ram")
+    throw new Error("a RAM install is not supported on the Goggles 2 data-only runtime; use ./tg install (persistent under /data/tinkerglass)");
+  if (fw.status !== "supported") out(fw.installLayout === "data"
+    ? `warning: Goggles 2 build ${fw.build ?? "unknown"} is ${fw.status}; using the data-only runtime`
+    : `warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
   const installedSnapshot = await readInstalledMods(dev);
   if (target === "vendor" && installedSnapshot?.ram)
     throw new Error("end the temporary install before installing persistently; the underlying install must be previewed");
@@ -413,7 +417,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
       (mod) => {
         if (!installedSnapshot) throw new Error("installed snapshot unavailable");
         return readInstalledLocalMod(installedSnapshot, mod, (path) => dev.pull(path));
-      }, { sources, readLatest: (source, selection) => read(source, undefined, selection) });
+      }, { sources, readLatest: (source, selection) => read(source, undefined, selection) }, fw.platform);
     if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalledMods(dev)))
       throw new Error("installed set changed while preparing the preview");
     const confirmation = await sha256Hex(new TextEncoder().encode(JSON.stringify({
@@ -463,7 +467,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const installed = (cur?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
   const mods = listed ?? (pushed.length ? [...new Set([...installed, ...pushed])]
     : hasLocalMods ? bundle.meta.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id)
-    : installed.length ? installed : defaultSelection(bundle));
+    : installed.length ? installed : defaultSelection(bundle, { platform: fw.platform, firmware: fw.version }));
   if (a.flags.has("boot-start") && !fw.bootStart)
     throw new Error(`boot start is not possible on firmware ${fw.version ?? "unknown"}: ${fw.bootStartNote ?? "untested"}`);
   // reinstalling keeps a boot start the user armed; it is never turned on implicitly

@@ -75,9 +75,9 @@ test("an ADB handshake that gets no answer is tried once more on a reset connect
   assert.equal(calls.at(-1), "close");
 });
 
-test("WebADB connects to Goggles 2 read-only: model, firmware and SELinux are read without memory writes", async (t) => {
+test("WebADB connects to Goggles 2 build 10.00.81.84: data-only runtime, build-scoped SELinux switch", async (t) => {
   const calls: string[] = [];
-  let closed = 0;
+  let closed = 0, mode = "Permission denied\n";
   const raw = { vendorId: 1, serialNumber: "goggles-2" };
   const device = { serial: "goggles-2", raw, async connect() { return { inEndpoint: { endpointNumber: 1 }, outEndpoint: { endpointNumber: 2 } }; } };
   const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
@@ -88,15 +88,44 @@ test("WebADB connects to Goggles 2 read-only: model, firmware and SELinux are re
     calls.push(cmd);
     if (cmd.startsWith("getprop ro.product.device")) return { code: 0, out: "e3t_zv900\n" };
     if (cmd.startsWith("getprop ro.dji.build.version")) return { code: 0, out: "10.00.81.84\n" };
-    if (cmd.startsWith("getenforce")) return { code: 0, out: "Permission denied\n" };
+    if (cmd.startsWith("getenforce")) return { code: 0, out: mode };
+    if (cmd.includes("devmem 0x12c85b4 32 0")) { mode = "Permissive\n"; return { code: 0, out: "" }; }
     return { code: 0, out: "" };
   });
   const dev = await WebAdbDevice.connect(false);
   assert.equal(dev.firmware?.platform, "zv900");
   assert.equal(dev.firmware?.version, "01.12.0000");
+  assert.equal(dev.firmware?.platformSupported, true);
+  assert.equal(dev.firmware?.installLayout, "data");
+  assert.equal(dev.firmware?.bootStart, true);
+  assert.equal(dev.permissive, true);
+  assert.equal(closed, 0, "the connection stays open");
+  assert.ok(calls.some((c) => c.includes("devmem 0x12c85b4 32")), "only the build-scoped SELinux word is switched");
+  assert.ok(!calls.some((c) => /mount|runcon/.test(c)), "no /vendor write or runcon");
+  await dev.close();
+  assert.equal(closed, 1);
+});
+
+test("WebADB keeps an unsupported Goggles 2 build read-only: no memory writes", async (t) => {
+  const calls: string[] = [];
+  let closed = 0;
+  const raw = { vendorId: 1, serialNumber: "goggles-2-old" };
+  const device = { serial: "goggles-2-old", raw, async connect() { return { inEndpoint: { endpointNumber: 1 }, outEndpoint: { endpointNumber: 2 } }; } };
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async getDevices() { return [device]; } } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  t.mock.method(AdbDaemonTransport, "authenticate", async () => ({ serial: "goggles-2-old", clientFeatures: [], async close() { closed++; } }));
+  t.mock.method(WebAdbDevice.prototype, "sh", async (cmd: string) => {
+    calls.push(cmd);
+    if (cmd.startsWith("getprop ro.product.device")) return { code: 0, out: "e3t_zv900\n" };
+    if (cmd.startsWith("getprop ro.dji.build.version")) return { code: 0, out: "10.00.81.97\n" };
+    if (cmd.startsWith("getenforce")) return { code: 0, out: "Permission denied\n" };
+    return { code: 0, out: "" };
+  });
+  const dev = await WebAdbDevice.connect(false);
+  assert.equal(dev.firmware?.version, "01.14.0000");
   assert.equal(dev.firmware?.platformSupported, false);
   assert.equal(dev.permissive, false);
-  assert.equal(closed, 0, "the read-only connection stays open");
   assert.ok(!calls.some((c) => /devmem|mount|runcon/.test(c)), "no device-changing command");
   await dev.close();
   assert.equal(closed, 1);

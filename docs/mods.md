@@ -440,7 +440,7 @@ device-native mod code runs with device privileges.
   zeros (`01.00.1600` is `1.0.1600`). Installation is blocked unless the platform is listed
   and its range matches; an unknown firmware version also blocks installation. Offline
   previews warn that compatibility is unchecked.
-  For now, platform matching uses this build's target in `contract/device.json`; a connected model other than that target (for example DJI Goggles 2, `zv900`) is recognized from `ro.product.device` and refused before planning or device changes.
+  Platform matching uses the connected model (`ro.product.device`, mapped through `contract/device.json` `platforms`): Goggles 3 (`zv902`) is the default target and Goggles 2 (`zv900`) uses the data-only runtime. Each mod's `platforms` map lists the firmware ranges it supports; on G2 a schema-3 mod without a `zv900` entry is not selected by default, and on an unsupported G2 build nothing is planned or changed.
   Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
   by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life

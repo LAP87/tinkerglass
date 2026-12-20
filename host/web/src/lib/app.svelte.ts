@@ -750,7 +750,8 @@ class App {
       if (!allowUntrusted && !localModIds.includes(mod.id)) throw new Error(`${mod.id}: installed locally; uncheck it to remove it, select a marketplace release to replace it, or enable untrusted mods in Developer settings`);
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal);
+    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal,
+      this.fw?.platform ?? device.platform);
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
@@ -1057,7 +1058,8 @@ class App {
   /** Mods to preselect: what is installed, else the bundle's defaults. */
   selection(): string[] {
     const inst = (this.status?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
-    return inst.length ? inst : this.bundle ? defaultSelection(this.bundle) : [];
+    return inst.length ? inst : this.bundle
+      ? defaultSelection(this.bundle, this.fw ? { platform: this.fw.platform, firmware: this.fw.version } : undefined) : [];
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and

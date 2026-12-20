@@ -1,13 +1,14 @@
 // Model detection and the refusal of models this build cannot install or run (Goggles 2, zv900).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { device, firmwareInfo, g2FirmwareInfoFromBuild, g2Root, platformFirmwareInfo, platformFromProduct, platformInfo } from "../src/contract.ts";
+import { device, firmwareInfo, g2FirmwareInfoFromBuild, g2Root, platformFirmwareInfo, platformFromProduct, platformInfo, tgdPath, versionRoot } from "../src/contract.ts";
 import { connected, g2DevmemScript, g2SelinuxSwitch, requireSupportedPlatform } from "../src/selinux.ts";
 import { install, reloadSession, setBootMode, setConfig, setSafeMode, startSession, uninstall, writeData } from "../src/install.ts";
 import type { Device } from "../src/device.ts";
 
-function reported(product: string, build = "10.00.81.84") {
+function reported(product: string, build = "10.00.81.97", opts: { permissive?: boolean } = {}) {
   const commands: string[] = [];
+  let mode = opts.permissive ? "Permissive" : "getenforce: Couldn't get enforcing status: Permission denied";
   const unexpected = async (cmd: string): Promise<never> => {
     commands.push(cmd);
     throw new Error(`unexpected device command: ${cmd}`);
@@ -19,7 +20,8 @@ function reported(product: string, build = "10.00.81.84") {
       commands.push(cmd);
       if (/^getprop ro\.product\.device/.test(cmd)) return { out: `${product}\n`, code: 0 };
       if (/^getprop ro\.dji\.build\.version/.test(cmd)) return { out: `${build}\n`, code: 0 };
-      if (/^getenforce/.test(cmd)) return { out: "getenforce: Couldn't get enforcing status: Permission denied\n", code: 0 };
+      if (/^getenforce/.test(cmd)) return { out: `${mode}\n`, code: 0 };
+      if (cmd.includes("devmem 0x12c85b4 32")) { mode = "Permissive"; return { out: "", code: 0 }; }
       return unexpected(cmd) as Promise<never>;
     },
     push: unexpected,
@@ -40,29 +42,43 @@ test("contract names Goggles 2 separately from this build's target", () => {
   const g2 = platformFirmwareInfo(platformFromProduct("e3t_zv900"), null);
   assert.equal(g2.platform, "zv900");
   assert.equal(g2.platformSupported, false);
+  assert.equal(g2.installLayout, "data");
   assert.deepEqual(g2.selinuxState, []);
   assert.equal(g2.bootStart, false);
   assert.equal(firmwareInfo("01.00.1600").platformSupported, true);
+  assert.equal(firmwareInfo("01.00.1600").installLayout, "vendor");
 });
 
-test("connecting to Goggles 2 reads model, firmware and SELinux read-only and never touches memory, /vendor or /cache", async () => {
-  const dev = reported("e3t_zv900");
+test("connecting to Goggles 2: build 10.00.81.84 uses the data-only runtime and build-scoped switch; unknown builds stay read-only", async () => {
+  const dev = reported("e3t_zv900", "10.00.81.84");
   await connected(dev);
   assert.equal(dev.firmware?.platform, "zv900");
   assert.equal(dev.firmware?.platformName, "DJI Goggles 2");
   assert.equal(dev.firmware?.version, "01.12.0000");
-  assert.equal(dev.firmware?.platformSupported, false);
-  assert.equal(dev.permissive, false);
-  assert.ok(dev.commands.every((c) => /^(getprop ro\.(product\.device|dji\.build\.version)|getenforce)/.test(c)), dev.commands.join("\n"));
-  assert.ok(!dev.commands.some((c) => /devmem|\/vendor|\/cache|runcon/.test(c)));
-  assert.throws(() => requireSupportedPlatform(dev), /DJI Goggles 2 \(zv900\) is recognized, but this build of tinkerglass has no installer or mod runtime for it yet; it supports DJI Goggles 3 \(zv902\) only\. Nothing was changed on the goggles\./);
+  assert.equal(dev.firmware?.platformSupported, true);
+  assert.equal(dev.firmware?.installLayout, "data");
+  assert.equal(dev.firmware?.bootStart, true);
+  assert.equal(dev.permissive, true);
+  assert.ok(dev.commands.some((c) => /devmem 0x12c85b4 32/.test(c)));
+  assert.ok(!dev.commands.some((c) => /\/vendor|\/cache|runcon/.test(c)));
+  assert.doesNotThrow(() => requireSupportedPlatform(dev));
+  assert.equal(tgdPath(dev.firmware), "/data/tinkerglass/current/bin/tgd");
+  assert.equal(versionRoot(dev.firmware), "/data/tinkerglass");
+
+  const old = reported("e3t_zv900", "10.00.81.97");
+  await connected(old);
+  assert.equal(old.firmware?.version, "01.14.0000");
+  assert.equal(old.firmware?.platformSupported, false);
+  assert.equal(old.permissive, false);
+  assert.ok(!old.commands.some((c) => /devmem|\/vendor|\/cache|runcon/.test(c)), old.commands.join("\n"));
+  assert.throws(() => requireSupportedPlatform(old), /DJI Goggles 2 build 10\.00\.81\.97 has no verified data-only runtime or SELinux switch in this build; nothing was changed on the goggles\./);
 });
 
-test("every install or session step refuses Goggles 2 before talking to the device", async () => {
-  const dev = reported("e3t_zv900");
+test("every install or session step refuses an unsupported Goggles 2 build before talking to the device", async () => {
+  const dev = reported("e3t_zv900", "10.00.81.97");
   await connected(dev);
   const before = dev.commands.length;
-  const why = /DJI Goggles 2 \(zv900\) is recognized, but this build of tinkerglass has no installer or mod runtime for it yet/;
+  const why = /DJI Goggles 2 build 10\.00\.81\.97 has no verified data-only runtime or SELinux switch in this build/;
   const bundle = {
     meta: { schema: 2 as const, name: "tinkerglass" as const, version: "0.1.0", sdk: device.sdk,
       runtime: { files: [] }, mods: [] },

@@ -54,13 +54,21 @@ trap 'echo "stop pid=$$" >> "$R/link.log"; exit 0' TERM
 while [ -d "$R" ]; do sleep 0.05; done
 `;
 
+// Fake runcon: log the requested context and command, then exec the command with inherited env.
+export const FAKE_RUNCON = `#!/bin/sh
+R="$TG_ROOT"
+echo "start $*" >> "$R/runcon.log"
+ctx="$1"; shift
+exec "$@"
+`;
+
 // Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash | report-then-crash
 // (reports healthy modules, then crashes after a second: fine at the early report, never healthy)
 // | held (modules loaded but no frame drawn until $TG_ROOT/ui.draw exists).
 // On SIGTERM it first runs $TG_ROOT/ui.onstop once (sh), as a writer that publishes on its way out.
 export const FAKE_UI = `#!/bin/sh
 R="$TG_ROOT"
-echo "start pid=$$ preload=$LD_PRELOAD expect=$TG_EXPECT" >> "$R/ui.log"
+echo "start pid=$$ preload=$LD_PRELOAD expect=$TG_EXPECT current=$TG_CURRENT_DIR" >> "$R/ui.log"
 RUN="$R/data/tinkerglass/run"
 trap 'if [ -f "$R/ui.onstop" ]; then . "$R/ui.onstop"; rm -f "$R/ui.onstop"; fi; echo "stop pid=$$" >> "$R/ui.log"; exit 0' TERM
 case "$(cat "$R/ui.mode" 2>/dev/null)" in
@@ -118,6 +126,8 @@ export function makeFakeRoot(dir: string): void {
   mkdirSync(join(dir, "system/bin"), { recursive: true });
   writeFileSync(join(dir, "system/bin/dji_glasses"), FAKE_UI);
   chmodSync(join(dir, "system/bin/dji_glasses"), 0o755);
+  writeFileSync(join(dir, "system/bin/runcon"), FAKE_RUNCON);
+  chmodSync(join(dir, "system/bin/runcon"), 0o755);
   mkdirSync(join(dir, "props"), { recursive: true });
   // boot gates: a normal boot; no /data/dji/amt/state (not an aging mode)
   const bootmode = join(dir, "sys/devices/platform/soc/soc:bootmode/bootmode");

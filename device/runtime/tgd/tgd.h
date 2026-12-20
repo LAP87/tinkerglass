@@ -3,6 +3,7 @@
 #ifndef TGD_H
 #define TGD_H
 
+#include <stddef.h>
 #include <stdio.h>
 
 #include "tgc.h"
@@ -19,6 +20,16 @@
 
 /* Print {"ok":false,"error":...} and return 1. */
 int tgd_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/* 1 in the Goggles 2 data-only layout (TG_LAYOUT=data): versions live under the data root
+ * (/data/tinkerglass) with the current symlink next to config/data/state. Unset keeps /vendor. */
+int tgd_layout_data(void);
+/* Contract paths of the layout's version root and current symlink (device paths, not $TG_ROOT). */
+const char *tgd_root_contract(void);
+const char *tgd_current_contract(void);
+/* Real paths of those through tgc_path (so TG_ROOT works in host tests). */
+void tgd_root_path(char *out, size_t n);
+void tgd_current_path(char *out, size_t n);
 
 /* Load the index of the current version. 0 ok. */
 int tgd_load_current(idx_t *x, char *err, int errlen);

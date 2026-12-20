@@ -51,6 +51,7 @@ static const char *const EPS[] = {
 static void setting_path(char *p, size_t n) { tgc_join(p, n, TG_PATH_STATE, TG_FILE_USB_MODE); }
 
 int usb_mode_enabled(void) {
+    if (tgd_layout_data()) return 0;
     char p[TGC_PATH_MAX], v[16] = "";
     setting_path(p, sizeof p);
     if (tgc_read(p, v, sizeof v) < 0) return 1;
@@ -64,6 +65,7 @@ static int eps_ready(void) {
 }
 
 int usb_mode_active(void) {
+    if (tgd_layout_data()) return 0;
     char udc[64] = "", state[PROP_MAX] = "";
     plat_prop_get("sys.usb.state", state, sizeof state);
     if (strcmp(state, TG_USB_CONFIG_MODE)) return 0;
@@ -84,6 +86,7 @@ static int ffs_exists(const char *name) {
  * handler for this mode. Parsing the new rc would not help: its dji.tinkerglass.usb=1 action does
  * not fire again, the property already is 1. */
 int usb_old_rc_loaded(void) {
+    if (tgd_layout_data()) return 0;
     char v[PROP_MAX] = "";
     if (!ffs_exists(FFS_DIR TG_USB_FUNCTIONS_CONTROL0)) return 0;
     plat_prop_get(LAYOUT_PROP, v, sizeof v);
@@ -175,6 +178,7 @@ static void enter_detached(void) {
 }
 
 void usb_mode_start(void) {
+    if (tgd_layout_data()) return;
     if (!usb_mode_enabled()) {
         tgc_log('I', "usb", "USB mode off (tgd usb on); USB stays as DJI set it");
         return;
@@ -222,6 +226,13 @@ static int cmd_usb_switch(void) {
 /* tgd usb [on|off|switch]: the setting takes effect at the next boot start */
 int cmd_usb(const char *arg) {
     char p[TGC_PATH_MAX];
+    if (tgd_layout_data()) {
+        if (arg) return tgd_fail("the USB mode is not available in the data layout (Goggles 2)");
+        char cfg[PROP_MAX] = "";
+        plat_prop_get("sys.usb.config", cfg, sizeof cfg);
+        printf("{\"ok\":true,\"enabled\":false,\"active\":false,\"restart\":false,\"config\":\"%s\"}\n", cfg);
+        return 0;
+    }
     if (arg && !strcmp(arg, "switch")) return cmd_usb_switch();
     if (arg && !strcmp(arg, "enter")) return cmd_usb_enter();
     setting_path(p, sizeof p);

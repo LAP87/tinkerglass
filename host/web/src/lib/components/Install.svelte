@@ -101,7 +101,7 @@
                 {#if modMaturity(x) !== "stable"}<span class="pill warn">{modMaturity(x).toUpperCase()}</span>{/if}</span>
               <span class="muted small">{x.summary}</span>
               {#if needed}<span class="small">Required by {needed}: installed with it.</span>{/if}
-              {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, device.platform, app.fw.version))}
+              {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, app.fw.platform, app.fw.version))}
                 <span class="small warn">Requires platform / firmware: {Object.entries(x.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}.</span>
               {:else if x.schema === 2 && x.firmware && app.fw?.status === "supported" && app.fw.version && !x.firmware.includes(app.fw.version)}
                 <span class="small warn">Tested on firmware {x.firmware.join(", ")} only.</span>

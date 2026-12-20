@@ -115,6 +115,7 @@ static volatile int g_console_key;   /* setting "console_key" */
 static unsigned g_claim[MAX_CLAIM];  /* the lease's keys, kept from a shown UI while it is not busy */
 static volatile int g_nclaim;
 static volatile int g_active;        /* tg_mod_init ran: this is the modded dji_glasses */
+static int g_data_layout;            /* TG_LAYOUT=data: Goggles 2 GRAP0 is plane 5 */
 
 static long mono_ms(void) {
     struct timespec ts;
@@ -220,7 +221,7 @@ static push_frame_fn install_detour(void *target, void *hook) {
 __attribute__((visibility("default")))
 int duss_hal_display_push_frame(void *handle, int plane, void *frame) {
     __atomic_fetch_add(&g_frames, 1, __ATOMIC_RELAXED);
-    if (g_gui_plane < 0 && plane >= 0 && plane < 8) {
+    if (g_gui_plane < 0 && plane >= 0 && plane < 8 && (!g_data_layout || plane == 5)) {
         g_gui_handle = handle;
         g_gui_plane = plane;
     }
@@ -261,6 +262,21 @@ static int is_evdev(int fd) {
            minor(st.st_rdev) >= 64;   /* event0.. ; mice/js have lower minors */
 }
 
+static dev_t g_g2_touch_rdev;
+static int g_g2_touch_ok;
+static int is_g2_touch(int fd) {
+    if (!g_data_layout) return 0;
+    if (!g_g2_touch_ok) {
+        char p[64];
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", TG_PATH_INPUT_DIR, TG_G2_KEY_TOUCH_DEV);
+        g_g2_touch_ok = stat(p, &st) == 0 ? 1 : -1;
+        if (g_g2_touch_ok > 0) g_g2_touch_rdev = st.st_rdev;
+    }
+    struct stat st;
+    return g_g2_touch_ok > 0 && fstat(fd, &st) == 0 && st.st_rdev == g_g2_touch_rdev;
+}
+
 static ssize_t ui_read(int fd, void *buf, size_t count) {
     for (;;) {
         ssize_t r = (ssize_t)syscall(__NR_read, fd, buf, count);
@@ -268,26 +284,37 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
             (size_t)r % sizeof(struct input_event) || !is_evdev(fd))
             return r;
         size_t in = (size_t)r / sizeof(struct input_event);
-        const int ncodes = (int)(sizeof g_kf_codes / sizeof g_kf_codes[0]);
+        static const unsigned g2_codes[] = { TG_G2_KEY_BUTTON_CODE };
+        const unsigned *codes = g_data_layout ? g2_codes : g_kf_codes;
+        const int ncodes = g_data_layout ? (int)(sizeof g2_codes / sizeof g2_codes[0])
+                                        : (int)(sizeof g_kf_codes / sizeof g_kf_codes[0]);
         /* all buttons behind a popup or a hidden GUI; a shown GUI loses only the lease's keys,
          * and none while it is busy (its menu needs them) */
-        const unsigned *drop = g_kf_codes;
+        const unsigned *drop = codes;
         int ndrop = 0;
-        if (__atomic_load_n(&g_popup_now, __ATOMIC_RELAXED) ||
-            (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_alpha_now, __ATOMIC_RELAXED)))
+        int hidden_drop = __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED) ||
+            (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_alpha_now, __ATOMIC_RELAXED));
+        if (hidden_drop) {
+            if (is_g2_touch(fd)) {   /* the hidden G2 UI must not react to the touchpad behind an app */
+                __atomic_fetch_add(&g_kf_dropped, in, __ATOMIC_RELAXED);
+                int fl = fcntl(fd, F_GETFL);
+                if (fl < 0 || (fl & O_NONBLOCK)) { errno = EAGAIN; return -1; }
+                continue;
+            }
             ndrop = ncodes;
-        else if (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED)) {
+        } else if (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED)) {
             drop = g_claim;
             ndrop = __atomic_load_n(&g_nclaim, __ATOMIC_ACQUIRE);
         }
-        /* the console key, only where the UI itself would ignore it (see ui_tick) and LEFT is nobody's
-         * else: not behind a popup or a hidden GUI, not among a shown GUI's claimed keys (analog's
-         * lease shows the GUI and claims only UP) */
+        /* the console key, only where the UI itself would ignore it (see ui_tick): LEFT is nobody's
+         * else (not behind a popup or a hidden GUI, not among a shown GUI's claimed keys); on G2
+         * it is the back button on the home screen */
+        unsigned trigger_code = g_data_layout ? TG_G2_KEY_BUTTON_CODE : TG_KEY_LEFT_CODE;
         unsigned trigger = __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) &&
-                           !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop) &&
-                           __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? TG_KEY_LEFT_CODE : 0;
+                           !kf_watched(trigger_code, drop, ndrop) &&
+                           __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? trigger_code : 0;
         int fired = 0;
-        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger, &fired);
+        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, codes, ncodes, trigger, &fired);
         if (fired) __atomic_store_n(&g_console_want, 1, __ATOMIC_RELAXED);
         if (n < in) __atomic_fetch_add(&g_kf_dropped, in - n, __ATOMIC_RELAXED);
         if (n) return (ssize_t)(n * sizeof(struct input_event));
@@ -1321,6 +1348,8 @@ static const tg_display_api g_api = { api_frames, api_gui_plane, api_gui_hidden,
 __attribute__((visibility("default")))
 int tg_mod_init(const tg_host *host) {
     H = host;
+    const char *layout = getenv("TG_LAYOUT");
+    g_data_layout = layout && !strcmp(layout, "data");
     char run[256];
     if (H->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) < 0) return -1;
     /* contract file names are relative to run/ and start with "display/" */

@@ -48,6 +48,7 @@
       "10.00.81.97": "01.14.0000",
       "10.00.81.98": "01.15.0000"
     },
+    "$comment_runtime": "A rooted Goggles 2 is supported when ro.dji.build.version is a key of selinux.builds: the data-only runtime keeps versioned files under paths.data_root with paths.data_current as the current symlink and boots through /cache/upgrade_test after the build-gated SELinux switch. Other builds stay read-only.",
     "$comment_selinux": "SELinux enforcement on Goggles 2 is a 32-bit kernel word (selinux_enforcing), not the selinux_state byte layout of Goggles 3. The root shell reads it first: only the value enforce (1) is written to permissive (0); an unknown build or another word is left alone. Address reported for build 10.00.81.84 by 350d/OpenG2.",
     "selinux": {
       "builds": {

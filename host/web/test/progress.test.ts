@@ -2,7 +2,7 @@
 // (lib/firmware.ts): measured where possible, unknown when not.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { device, firmwareFromBuild, firmwareInfo, platformFirmwareInfo, platformFromProduct } from "../../core/src/contract.ts";
+import { device, firmwareFromBuild, firmwareInfo, g2FirmwareInfoFromBuild, platformFirmwareInfo, platformFromProduct } from "../../core/src/contract.ts";
 import type { SessionProgress } from "../../core/src/session.ts";
 import { firmwareWarning } from "../src/lib/firmware.ts";
 import { TYPICAL, bytes, estimate, formatRemaining, timeline, uploadRate } from "../src/lib/progress.ts";
@@ -95,6 +95,8 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   assert.equal(unsupported.title, "DJI Goggles 2 is not supported");
   assert.match(unsupported.body, /has no installer or mod runtime for it yet.*supports DJI Goggles 3 \(zv902\) only\. Nothing was changed on the goggles\./);
   assert.equal(firmwareWarning(g2, false), null, "not connected: no warning");
+  const g2fw = firmwareWarning(g2FirmwareInfoFromBuild("10.00.81.84"), true)!;
+  assert.equal(g2fw.title, "Untested firmware 01.12.0000");
 });
 
 test("a restart (no steps from the core) moves on with the session's phase", () => {

@@ -19,7 +19,7 @@ export interface Resolved {
 }
 
 /** Schema 2 adds required modules; schema 3 validates the selected set. */
-export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null): Resolved {
+export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null, platform = device.platform): Resolved {
   if (valid(bundle.meta.sdk) !== bundle.meta.sdk) throw new Error(`invalid mod SDK version ${bundle.meta.sdk}`);
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m]));
   if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
@@ -62,9 +62,9 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
     if (m.manifest.schema === 3) {
       if (firmware === null)
         warnings.push(`${m.manifest.name}: platform/firmware compatibility cannot be checked without a firmware version`);
-      else if (!supportsFirmware(m.manifest, device.platform, firmware))
-        throw new Error(`${m.manifest.name} is not compatible with ${device.platform} firmware ${firmware}; supported: ${
-          Object.entries(m.manifest.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}`);
+      else if (!supportsFirmware(m.manifest, platform, firmware))
+        throw new Error(`${m.manifest.name} is not compatible with ${platform} firmware ${firmware}; supported: ${
+          Object.entries(m.manifest.platforms).map(([id, range]) => `${id} ${range}`).join(", ")}`);
     } else {
       const fw = m.manifest.firmware;
       if (fw && firmware && !fw.includes(firmware))
@@ -183,8 +183,8 @@ export function settingsText(mods: BundleMod[]): string {
   return lines.join("\n") + "\n";
 }
 
-export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null): Promise<Plan> {
-  const { mods, warnings } = resolveSelection(bundle, sel.mods, firmware);
+export async function makePlan(bundle: Bundle, sel: Selection, firmware: string | null, platform = device.platform): Promise<Plan> {
+  const { mods, warnings } = resolveSelection(bundle, sel.mods, firmware, platform);
   /* the boot rc is part of every version; it only runs when init parses it
    * after the trigger set ctl.loadrc, and `tgd arm` is what plants that */
   const bootRc = device.files.boot_rc;
@@ -235,10 +235,12 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
   };
 }
 
-/** Default selection: every stable or beta mod marked default. */
-export function defaultSelection(bundle: Bundle): string[] {
+/** Default selection: every stable or beta mod marked default; with a connected platform and firmware,
+ *  leave out schema 3 mods that do not support them (a G2 install skips G3-only defaults). */
+export function defaultSelection(bundle: Bundle, target?: { platform: string; firmware: string | null }): string[] {
   return bundle.meta.mods
-    .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !isAlpha(m.manifest) && modMaturity(m.manifest) !== "eol")
+    .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !isAlpha(m.manifest) && modMaturity(m.manifest) !== "eol" &&
+      (!target?.firmware || m.manifest.schema !== 3 || supportsFirmware(m.manifest, target.platform, target.firmware)))
     .map((m) => m.manifest.id);
 }
 

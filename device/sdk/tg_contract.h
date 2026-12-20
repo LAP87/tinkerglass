@@ -18,6 +18,7 @@
 #define TG_PATH_AGING_STATE "/data/dji/amt/state"
 #define TG_PATH_BLACKBOX_LOG "/blackbox/system/system.log"
 #define TG_PATH_DATA_ROOT "/data/tinkerglass"
+#define TG_PATH_DATA_CURRENT "/data/tinkerglass/current"
 #define TG_PATH_CONFIG "/data/tinkerglass/config"
 #define TG_PATH_DATA "/data/tinkerglass/data"
 #define TG_PATH_STATE "/data/tinkerglass/state"
@@ -190,6 +191,16 @@
 #define TG_KEY_RIGHT_DEV "event3"
 #define TG_KEY_RIGHT_CODE 105
 #define TG_BYPASS_KEY_CODE 158
+#define TG_G2_KEY_BUTTON_DEV "event0"
+#define TG_G2_KEY_BUTTON_TYPE 1
+#define TG_G2_KEY_BUTTON_CODE 202
+#define TG_G2_KEY_TOUCH_DEV "event7"
+#define TG_G2_KEY_TOUCH_TYPE 3
+#define TG_G2_KEY_TOUCH_MAX 1319
+#define TG_G2_KEY_TOUCH_TAP_PX 40
+#define TG_G2_KEY_TOUCH_SWIPE_PX 120
+#define TG_G2_KEY_TOUCH_TAP_MS 1200
+#define TG_G2_KEY_TOUCH_SWIPE_MS 2000
 
 
 /* usb: DJI's ids and modes, and the tinkerglass USB mode */
@@ -217,6 +228,13 @@
 #define TG_SELINUX_ENFORCE_OFFSET 1
 #define TG_SELINUX_SIGNATURE_COUNT 2
 #define TG_SELINUX_SIGNATURE { 0x01000100u, 0x01000000u }
+
+/* Goggles 2 SELinux: a build-scoped 32-bit selinux_enforcing word */
+#define TG_G2_SELINUX_BUILD_COUNT 1
+#define TG_G2_SELINUX_BUILDS { "10.00.81.84" }
+#define TG_G2_SELINUX_ADDRS { 0x12c85b4u }
+#define TG_G2_SELINUX_ENFORCE { 1u }
+#define TG_G2_SELINUX_PERMISSIVE { 0u }
 
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080

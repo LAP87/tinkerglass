@@ -8,7 +8,7 @@
   "description": "Replaces the navigation clicks (move, select, back) and the connected chime with designed buzzer patterns. Warnings, recording and every other sound keep their stock pattern. A volume slider makes the sounds quieter or up to about twice as loud; with Apply to all sounds on (the default) the volume and Off cover every buzzer sound, warnings included. Turn it off to keep warnings at the stock volume and never silent. On Goggles 2 the UI plays WAV files instead: only Off applies there (it mutes the clicks, or every WAV with Apply to all sounds on) and other choices leave them stock. A new choice or volume applies at once and plays once as a preview.",
   "authors": [{ "name": "Zuim" }],
   "license": "AGPL-3.0-or-later",
-  "platforms": { "zv902": "1.0.1600" },
+  "platforms": { "zv902": "1.0.1600", "zv900": "1.12.0" },
   "maturity": "stable",
   "default": true,
   "capabilities": ["plays its own notes through DJI's buzzer player instead of the stock clicks", "scales or silences every note DJI's buzzer player plays", "silences Goggles 2's WAV UI sounds (audio_play) with Off"],

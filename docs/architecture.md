@@ -10,8 +10,10 @@ share one contract ([`contract/`](../contract)):
 | host core + `tg` dev CLI | browser and Node | TypeScript | [`host/core`](../host/core), [`host/cli`](../host/cli) |
 | web app | browser (static site) | SvelteKit | [`host/web`](../host/web) |
 
-Models other than the build's target (DJI Goggles 2, `zv900`) are recognized over ADB and
-refused before any device change: none of the Goggles 3 firmware values or hooks run on them.
+DJI Goggles 3 (`zv902`, this build's default target) and DJI Goggles 2 (`zv900`, through the
+data-only runtime under `/data/tinkerglass`; see below) are supported. Other models are
+recognized over ADB and refused before any device change: none of the Goggles 3 firmware
+values or hooks run on them.
 
 Names: the platform is **tinkerglass**; its dev CLI is `tg`, the device binary `tgd`, the C prefix
 `tg_`/`TG_` (short, one stem everywhere). What users install are **mods**. They are not typed: what a mod does follows from what it
@@ -68,6 +70,21 @@ Never sweep the parent or guess from age.
 A RAM try is a tmpfs that `tgd commit --ram` mounts over
 `/vendor/tinkerglass` itself (creating the empty mount point once); a real install or an uninstall
 unmounts it first.
+On Goggles 2 (`zv900`) the same versioned install lives on `/data`: `/data/tinkerglass/v<ver>-<id>`
+and `/data/tinkerglass/current`, with no `/vendor` tree, remounts or `boot.rc`. `tgd` selects this
+layout with `TG_LAYOUT=data` and `TG_CURRENT_DIR` (the loader, cores and apps use the pinned
+version directory). The G2 boot hook is the `/cache/upgrade_test` saved command alone: gated by
+`ro.dji.build.version` and the build's `selinux_enforcing` word in `contract/firmware.json`, it
+switches 1 -> 0 through `busybox devmem` when needed and runs `tgd boot` in the data layout; the
+stock UI is stopped and started with the `dji.glasses_service` property and the modded UI is
+executed in `u:r:dji_glasses:s0` through `runcon`. The saved command also creates
+`/tmp/boot_music_play_done` and `/cache/mute_sound`, which DJI's audio service and `dji_sys`
+check, so the boot music and system startup sounds are suppressed before the modded UI's
+`sounds` mod (defaulting to `sound=Off` and `all=1`) takes over. G2 input is the `gpio_keys`
+KEY_PROG3 back button and the `cyttsp5_mt` touchpad (tap OK, swipe directions, two-finger tap
+Back); `core.display`'s console key uses the back button on the home screen. `core.hub`, the USB
+mode and the control link stay unavailable in the data-only layout and fail closed.
+
 
 Why `/data/tinkerglass`, and why labeled `system_data_file`: under enforcing SELinux the stock UI
 domain `dji_services` may not write `/data/local/tmp`, and on `vendor_data_file` it may use files
@@ -111,7 +128,9 @@ mods need it (e.g. `ptrace` of the camera service). `core.display` and the other
 never run as processes of their own: the menu patches EW objects and `core.display` changes the
 GUI plane's blending, both of which only the UI process can do.
 `dji_glasses`' own children (DJI's helpers) may inherit `LD_PRELOAD`; the loader and
-`core.display` stay inactive in any process where they were not initialised.
+`core.display` stay inactive in any process where they were not initialised. On Goggles 2
+(`TG_LAYOUT=data`) the modded UI is started with `runcon u:r:dji_glasses:s0`, the stock UI's own
+domain, and `tgd boot` is invoked directly by the saved command rather than by `boot.rc`.
 
 The hub's socket: the policy lets `dji_domain` connect to its own Unix sockets and lets
 `dji_services` create socket files in `system_data_file` directories and execute its own

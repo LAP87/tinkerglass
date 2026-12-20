@@ -8,16 +8,20 @@ Newest first.
 
 ### Added
 
-- Host: a rooted DJI Goggles 2 (`zv900`) connects read-only: `tg doctor`, `tg status` and the web app identify the model, map `ro.dji.build.version` to the formal firmware version, and show the SELinux/stock UI state without changing the goggles; installs and sessions remain refused. Web app connects show a dedicated Goggles 2 recognition screen.
-- Host: the Goggles 2 contract maps all public ZV900 Android builds to their formal firmware versions (`10.00.81.84` → `01.12.0000`, etc.) and carries its build-scoped SELinux switch (`0x12c85b4`: read enforce 1, write permissive 0); host-tested only, the read-only G2 connection does not write it.
+- Runtime: Goggles 2 (`zv900`) data-only runtime: `TG_LAYOUT=data` installs versions under `/data/tinkerglass/v<ver>-<id>` with `/data/tinkerglass/current` (no `/vendor` writes, no remounts, no `boot.rc`), keeps config/data/state/log across rollback/finalize/uninstall, controls the stock UI with `dji.glasses_service`, starts the modded UI in `u:r:dji_glasses:s0` via `runcon`, and pins `TG_CURRENT_DIR` for the loader, cores and apps. Host install/plan/session/web and CLI now use the G2 layout and platform; `tgd-data.test.ts` covers the data tree, G2 boot payload and session.
+- Runtime: the G2 `/cache/upgrade_test` payload is generated from the contract: build-gated `selinux_enforcing` 1 -> 0 through `busybox devmem`, then `tgd boot`; it creates `/tmp/boot_music_play_done` and `/cache/mute_sound` to keep boot music and `dji_sys` startup sounds muted, treats a missing G3 `bootmode` node as normal on G2, and re-arms itself.
+- Sounds: Goggles 2 installs default to silence (`sounds.conf` `sound=Off`, `all=1`) when no setting is stored; the in-tree `sounds` mod's `audio_play`/`buzzer_play` interposers mute the WAV UI clicks, warnings and inactivity warning while the modded UI runs.
+- Input and UI on Goggles 2: `core.display` watches the G2 back button (`gpio_keys` KEY_PROG3) as the home-screen console key and hides touchpad events from a hidden stock UI; `tg_ui` reads the back button and `cyttsp5_mt` touchpad gestures (tap OK, swipe directions, two-finger tap Back) and writes the G2 `duss_frame_buffer` plane count at `+0x80`; host `tg dev key`/`tg ui` inject those gestures for the `zv900` platform.
+- `core.menu` on Goggles 2: uses the G2 `MxBindableAbstractMenu` data-source offset (`+0x240`), bounded item/action copies (`0x98`/`0x30`) and skips the G3-only `CoreVerticalList_OnSetNoOfItems`/`Postreload` calls.
+- Host: a rooted DJI Goggles 2 (`zv900`) on a supported build connects with its data-only runtime; other builds stay read-only and refused before any device change.
+- Host: the Goggles 2 contract maps all public ZV900 Android builds to their formal firmware versions (`10.00.81.84` → `01.12.0000`, etc.) and carries its build-scoped SELinux switch (`0x12c85b4`: read enforce 1, write permissive 0), used by the host connection and the G2 boot payload only at that build's expected word.
 - Host: `tg adb` and the web app can prepare root ADB on DJI Goggles 2 (`zv900`) V01.05 in stock USB mode: they recognize the G2 DUML identity, gate on build field 70, create `/data/enable_uvc` through the Wi-Fi network name, restore and confirm the original name, and ask for a power-cycle. Newer G2 firmware is refused before any write.
-- Sounds: interposes `audio_play` for the WAV-based Goggles 2 UI, so Off with Apply to all sounds on mutes every WAV (clicks, warnings and the inactivity warning); with Apply to all sounds off only the click WAVs are muted. The audio muting path activates even when DJI's buzzer API is absent, while worker threads and previews stay with the buzzer API.
 - Runtime: `TG_CURRENT_DIR` overrides the contract's current version directory for a data-only layout; unset keeps `/vendor/tinkerglass/current`. The loader and core modules use it for files, menu/settings and fonts, and apps launched from `core.menu` inherit it.
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
 
 ### Changed
 
-- Host: recognize DJI Goggles 2 (`zv900`) and refuse installs and sessions before any device change instead of applying Goggles 3 firmware values.
+- Host: recognize DJI Goggles 2 (`zv900`); supported builds use the data-only layout and platform-aware manifests/selections, unsupported builds are still refused before any device change instead of applying Goggles 3 firmware values.
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - Web app: cache verified mod attestations with bounded concurrency, avoid polling settings for hidden mod tabs, and pre-index catalog lookups.
 

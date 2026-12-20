@@ -51,10 +51,21 @@ int tgd_fail(const char *fmt, ...) {
     return 1;
 }
 
+int tgd_layout_data(void) {
+    const char *v = getenv("TG_LAYOUT");
+    return v && !strcmp(v, "data");
+}
+
+const char *tgd_root_contract(void) { return tgd_layout_data() ? TG_PATH_DATA_ROOT : TG_PATH_VENDOR_ROOT; }
+const char *tgd_current_contract(void) { return tgd_layout_data() ? TG_PATH_DATA_CURRENT : TG_PATH_CURRENT; }
+
+void tgd_root_path(char *out, size_t n) { tgc_path(out, n, tgd_root_contract()); }
+void tgd_current_path(char *out, size_t n) { tgc_path(out, n, tgd_current_contract()); }
+
 int tgd_current_dir(char *out, int n) {
     char cur[TGC_PATH_MAX], target[TGC_PATH_MAX];
     out[0] = 0;
-    P(cur, TG_PATH_CURRENT);
+    tgd_current_path(cur, sizeof cur);
     ssize_t r = readlink(cur, target, sizeof target);
     if (r < 0) return errno == ENOENT ? 0 : -1;
     /* swap_current writes a bare version dir name; anything else is not ours to interpret */
@@ -67,7 +78,7 @@ int tgd_current_dir(char *out, int n) {
 
 int tgd_load_current(idx_t *x, char *err, int errlen) {
     char p[TGC_PATH_MAX];
-    PJ(p, TG_PATH_CURRENT, TG_FILE_INDEX);
+    PJ(p, tgd_current_contract(), TG_FILE_INDEX);
     return idx_load(x, p, err, errlen);
 }
 
@@ -194,7 +205,7 @@ static int cmd_status(void) {
 
     /* other version dirs (a previous one waits for finalize/rollback) */
     printf(",\"other_versions\":[");
-    P(p, TG_PATH_VENDOR_ROOT);
+    tgd_root_path(p, sizeof p);
     DIR *d = opendir(p);
     int n = 0;
     if (d) {
@@ -208,8 +219,12 @@ static int cmd_status(void) {
     }
     printf("]");
 
-    P(p, TG_PATH_BOOT_RC);
-    printf(",\"boot_start_installed\":%s", tgc_exists(p) ? "true" : "false");
+    int boot_installed = tgd_layout_data();
+    if (!boot_installed) {
+        P(p, TG_PATH_BOOT_RC);
+        boot_installed = tgc_exists(p);
+    }
+    printf(",\"boot_start_installed\":%s", boot_installed ? "true" : "false");
     /* null: not readable from this domain (the ADB shell under enforcing) */
     printf(",\"boot_trigger\":%s", !boot_trigger_readable() ? "null" : boot_trigger_present() ? "true" : "false");
     PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
@@ -249,7 +264,7 @@ static int cmd_status(void) {
     char svc[32];
     plat_service_state(TG_INIT_UI_SERVICE, svc, sizeof svc);
     kv_str("stock_ui", svc, &first);
-    int ro = plat_is_ro(TG_PATH_VENDOR_MOUNT);
+    int ro = tgd_layout_data() ? -1 : plat_is_ro(TG_PATH_VENDOR_MOUNT);
     printf(",\"vendor_ro\":%s", ro == 1 ? "true" : ro == 0 ? "false" : "null");
     printf("}\n");
     return 0;
@@ -358,9 +373,11 @@ int tgd_arm(int on, char *err, size_t n) {
         return 0;
     }
     if (tgd_is_ram()) { snprintf(err, n, "boot start needs a real install, not a RAM one"); return -1; }
-    char rc[TGC_PATH_MAX];
-    P(rc, TG_PATH_BOOT_RC);
-    if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+    if (!tgd_layout_data()) {
+        char rc[TGC_PATH_MAX];
+        P(rc, TG_PATH_BOOT_RC);
+        if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+    }
     char d[TGC_PATH_MAX];
     PJ(d, TG_PATH_STATE, TG_FILE_DISABLED);
     if (tgc_exists(d)) { snprintf(err, n, "the kill switch is on (tgd safe off first)"); return -1; }
@@ -486,7 +503,7 @@ static int leave_vendor_image(char **argv) {
     P(run, TG_PATH_RUN);
     snprintf(copy, sizeof copy, "%s/tgd.%d", run, (int)getpid());
     if (!strcmp(copy, exe)) return unlink(copy);
-    P(root, TG_PATH_VENDOR_ROOT);
+    tgd_root_path(root, sizeof root);
     size_t n = strlen(root);
     if (strncmp(exe, root, n) || exe[n] != '/') return 0;
     /* only the dirs the copy needs: uninstall --purge must work past a broken data dir */
@@ -529,7 +546,7 @@ int main(int argc, char **argv) {
         return cmd_finalize(argv[2], argv[3], !strcmp(argv[4], "arm"));
     /* exact operands: a caller of an older syntax must not get an unguarded rollback */
     if ((!strcmp(c, "rollback") && argc == 2) || (!strcmp(c, "revert") && argc == 5) || !strcmp(c, "uninstall")) {
-        if (leave_vendor_image(argv) < 0) return tgd_fail("cannot copy tgd out of /vendor to run %s", c);
+        if (leave_vendor_image(argv) < 0) return tgd_fail("cannot copy tgd out of %s to run %s", tgd_root_contract(), c);
         if (!strcmp(c, "uninstall")) return cmd_uninstall(has & 4);
         return !strcmp(c, "revert") ? cmd_rollback(argv[2], argv[3], argv[4]) : cmd_rollback(NULL, NULL, NULL);
     }
