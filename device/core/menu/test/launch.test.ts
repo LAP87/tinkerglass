@@ -31,7 +31,7 @@ function setup(extraEnv: NodeJS.ProcessEnv = {}) {
   const dir = mkdtempSync(join(TMP, "run-"));
   const out = join(dir, "out"), by = join(dir, "by"), envlog = join(dir, "env"), app = join(dir, "app");
   writeFileSync(app, `#!/bin/sh\necho "$*" >> "${out}"\necho "$* $TG_LAUNCHED_BY" >> "${by}"\n` +
-    `echo "current=\${TG_CURRENT_DIR-} preload=\${LD_PRELOAD+x} other=\${TG_OTHER+x} mod=\${TG_MOD_ID-}" >> "${envlog}"\n`);
+    `echo "current=\${TG_CURRENT_DIR-} layout=\${TG_LAYOUT-} preload=\${LD_PRELOAD+x} other=\${TG_OTHER+x} mod=\${TG_MOD_ID-}" >> "${envlog}"\n`);
   chmodSync(app, 0o755);
   const drive = (...cmds: string[]) =>
     execFileSync(BIN, [join(dir, "launch-"), app], {
@@ -110,11 +110,11 @@ test("the menu file and its entry paths follow TG_CURRENT_DIR", () => {
   ]);
 });
 
-test("spawned apps inherit TG_CURRENT_DIR and lose LD_PRELOAD and other TG_*", async () => {
+test("spawned apps inherit TG_CURRENT_DIR and TG_LAYOUT and lose LD_PRELOAD and other TG_*", async () => {
   const { drive, spawnedEnv } = setup({
-    TG_CURRENT_DIR: "/data/tinkerglass/current", TG_OTHER: "drop", LD_PRELOAD: "",
+    TG_CURRENT_DIR: "/data/tinkerglass/current", TG_LAYOUT: "data", TG_OTHER: "drop", LD_PRELOAD: "",
   });
   drive("put demo.0 hi", "take");
   await until(() => spawnedEnv().length === 1, "app started");
-  assert.deepEqual(spawnedEnv(), ["current=/data/tinkerglass/current preload= other= mod=demo"]);
+  assert.deepEqual(spawnedEnv(), ["current=/data/tinkerglass/current layout=data preload= other= mod=demo"]);
 });
