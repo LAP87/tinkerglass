@@ -28,13 +28,14 @@ before(() => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-/** An entry in the fake /proc; start is field 22 of stat. */
-interface Proc { comm: string; start: number; conf?: boolean; state?: "S" | "Z" }
+/** An entry in the fake /proc; start is field 22 of stat. confName lets a BusyBox applet's cmdline
+ *  (comm "busybox") carry the applet's config file name. */
+interface Proc { comm: string; start: number; conf?: boolean; confName?: string; state?: "S" | "Z" }
 
-interface Env { root: string; run: string; log: string; conf: string }
+interface Env { root: string; run: string; log: string; conf: string; layout?: string }
 
 let seq = 0;
-function fakeRoot(opts: { iface?: boolean; conf?: string; procs?: Record<string, string | Proc>; pidfiles?: Record<string, string>; boardIni?: boolean } = {}): Env {
+function fakeRoot(opts: { iface?: boolean; conf?: string; procs?: Record<string, string | Proc>; pidfiles?: Record<string, string>; boardIni?: boolean; layout?: string } = {}): Env {
   const root = join(TMP, `r${seq++}`);
   const run = join(root, "run");
   mkdirSync(run, { recursive: true });
@@ -56,16 +57,19 @@ function fakeRoot(opts: { iface?: boolean; conf?: string; procs?: Record<string,
     // comm in parentheses may hold spaces and parentheses: fields after the last ")" count
     const rest = Array.from({ length: 18 }, (_, i) => (i === 17 ? String(proc.start) : "0")).join(" ");
     writeFileSync(join(root, "proc", pid, "stat"), `${pid} (${proc.comm} (x) y) ${proc.state ?? "S"} 1 ${rest}\n`);
-    const args = proc.conf ? ["-B", join(run, `${proc.comm}.conf`)] : ["-B", "/data/misc/wifi/other.conf"];
+    const args = proc.conf ? ["-B", join(run, proc.confName ?? `${proc.comm}.conf`)] : ["-B", "/data/misc/wifi/other.conf"];
     writeFileSync(join(root, "proc", pid, "cmdline"), [`/system/bin/${proc.comm}`, ...args].join("\0") + "\0");
   }
   for (const [name, pid] of Object.entries(opts.pidfiles ?? {})) writeFileSync(join(run, name), pid + "\n");
   const conf = join(root, "network.conf");
   if (opts.conf !== undefined) writeFileSync(conf, opts.conf);
-  return { root, run, log: join(root, "commands.log"), conf };
+  return { root, run, log: join(root, "commands.log"), conf, layout: opts.layout };
 }
 
-const envOf = (e: Env) => ({ PATH: process.env.PATH, TG_WIFI_ROOT: e.root, TG_RUN_DIR: e.run, TG_WIFI_DRY_RUN: e.log, TG_CONFIG_FILE: e.conf });
+const envOf = (e: Env) => ({
+  PATH: process.env.PATH, TG_WIFI_ROOT: e.root, TG_RUN_DIR: e.run, TG_WIFI_DRY_RUN: e.log, TG_CONFIG_FILE: e.conf,
+  ...(e.layout ? { TG_LAYOUT: e.layout } : {}),
+});
 
 function drive(e: Env, ...args: string[]): string[] {
   return driveEnv(e, {}, ...args);
@@ -369,6 +373,61 @@ test("without an interface: the board ini is created once, never over DJI's, the
   assert.match(drive(noDir, "up")[0], /^rc=-1 cannot write \/data\/misc\/wifi\/wifi_board_config\.ini/);
   assert.ok(!existsSync(join(noDir.root, "data/misc/wifi")), "DJI's directory is not created");
   assert.ok(!commands(noDir).some((l) => l.includes("insmod")));
+});
+
+test("G2: Broadcom bcmdhd loads without the board INI; the hotspot uses BusyBox udhcpd", () => {
+  const e = fakeRoot({ layout: "data", iface: false, conf: "mode=hotspot\nap_ssid=Goggles 2\nap_psk=secret123\nhotspot_5g=0\nchannel=6\n" });
+  assert.deepEqual(drive(e, "up"), ["rc=0 wlan0", "ip=192.168.4.1"]);
+  assert.ok(!existsSync(join(e.root, "data/misc/wifi/wifi_board_config.ini")), "G2 bcmdhd needs no board INI");
+  assert.equal(file(e, "udhcpd.conf"),
+    "start 192.168.4.50\nend 192.168.4.150\ninterface wlan0\npidfile /dev/null\n" +
+    `lease_file ${e.run}/udhcpd.leases\n` +
+    "option subnet 255.255.255.0\noption lease 43200\n");
+  assert.equal(statModeOf(join(e.run, "udhcpd.conf")), 0o600);
+  assert.equal(statModeOf(join(e.run, "udhcpd.leases")), 0o600);
+  assert.deepEqual(commands(e), [
+    "/system/bin/insmod /system/lib/modules/cfg80211.ko",
+    "/system/bin/insmod /system/lib/modules/bcmdhd.ko",
+    "/system/bin/ip addr flush dev wlan0",
+    "/system/bin/hostapd -B <root>/run/hostapd.conf",
+    "/system/bin/hostapd_cli -p <root>/run/sockets -s <root>/run/sockets -i wlan0 status",
+    "/system/bin/ip addr flush dev wlan0",
+    "/system/bin/ip addr add 192.168.4.1/24 dev wlan0",
+    "/system/bin/ip link set wlan0 up",
+    "/system/xbin/busybox udhcpd <root>/run/udhcpd.conf",
+  ]);
+  assert.ok(!existsSync(join(e.run, "dnsmasq.conf")) && !existsSync(join(e.run, "dnsmasq.leases")));
+  assert.deepEqual(drive(e, "down"), ["down"]);
+  assert.ok(!existsSync(join(e.run, "udhcpd.conf")) && !existsSync(join(e.run, "udhcpd.leases")));
+  const loaded = fakeRoot({ layout: "data", iface: false, conf: "mode=hotspot\n" });
+  mkdirSync(join(loaded.root, "sys/module/bcmdhd"), { recursive: true });
+  mkdirSync(join(loaded.root, "sys/module/cfg80211"), { recursive: true });
+  drive(loaded, "up");
+  assert.ok(!commands(loaded).some((l) => l.includes("insmod")));
+  const noDir = fakeRoot({ layout: "data", iface: false, conf: "mode=hotspot\n" });
+  rmSync(join(noDir.root, "data/misc/wifi"), { recursive: true });
+  assert.match(drive(noDir, "up")[0], /^rc=0 /);
+  assert.ok(!existsSync(join(noDir.root, "data/misc/wifi")), "DJI's directory is not created");
+});
+
+test("G2: a BusyBox udhcpd is proven ours by its pidfile, comm busybox and udhcpd.conf", () => {
+  const stale = fakeRoot({
+    layout: "data", conf: "mode=hotspot\n",
+    procs: { 555: { comm: "busybox", start: 777, conf: true, confName: "udhcpd.conf" } },
+    pidfiles: { "udhcpd.pid": "555 777" },
+  });
+  assert.deepEqual(drive(stale, "up"), ["rc=0 wlan0", "ip=192.168.4.1"]);
+  assert.equal(commands(stale)[0], "kill udhcpd 555");
+  assert.ok(!existsSync(join(stale.run, "udhcpd.pid")));
+  // a busybox with another config (DJI's own or an unrelated applet) is not ours
+  const foreign = fakeRoot({
+    layout: "data", conf: "mode=hotspot\n",
+    procs: { 555: { comm: "busybox", start: 777, conf: true, confName: "other.conf" } },
+    pidfiles: { "udhcpd.pid": "555 777" },
+  });
+  drive(foreign, "up");
+  assert.ok(!commands(foreign).some((l) => l.includes("kill")), "another config is not signalled");
+  assert.ok(!existsSync(join(foreign.run, "udhcpd.pid")));
 });
 
 test("stale daemons of ours are stopped by pidfile first; a foreign process of the same name is not", () => {
@@ -1591,6 +1650,49 @@ function fixtureReady(p: ReturnType<typeof spawn>) {
     p.once("exit", (code) => done(new Error(`the fixture exited (${code}) before it was ready`)));
   });
 }
+
+test("G2 hotspot signal reads hostapd's ALL_STA and STATUS directly, without hostapd_cli", async () => {
+  const e = fakeRoot({ layout: "data" });
+  const server = join(TMP, "fake_hostapd");
+  if (!existsSync(server))
+    execFileSync("cc", ["-x", "c", "-o", server, "-"], { input: `#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  (void)argc;
+  int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+  struct sockaddr_un a = { .sun_family = AF_UNIX };
+  snprintf(a.sun_path, sizeof a.sun_path, "%s", argv[1]);
+  if (bind(fd, (struct sockaddr *)&a, sizeof a)) return 1;
+  puts("ready");
+  fflush(stdout);
+  for (;;) {
+    char b[64];
+    struct sockaddr_un from;
+    socklen_t l = sizeof from;
+    ssize_t n = recvfrom(fd, b, sizeof b - 1, 0, (struct sockaddr *)&from, &l);
+    if (n < 0) return 1;
+    b[n] = 0;
+    const char *r = !strcmp(b, "ALL_STA") ? "aa:bb:cc:dd:ee:01\\nflags=[AUTH]\\nsignal=-55\\n"
+                  : !strcmp(b, "STATUS") ? "state=ENABLED\\nfreq=2437\\n" : "FAIL\\n";
+    sendto(fd, r, strlen(r), 0, (struct sockaddr *)&from, l);
+  }
+}
+` });
+  const run = shortRunDir();
+  const s = spawn(server, [join(run, "sockets/wlan0")], { stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    await fixtureReady(s);
+    assert.deepEqual(driveEnv(e, { TG_WIFI_DRY_RUN: "", TG_RUN_DIR: run, TG_LAYOUT: "data" }, "signal", "hotspot", "wlan0"),
+      ["rssi=-55 have=1 freq=2437 error="]);
+    assert.deepEqual(readdirSync(join(run, "sockets")), ["wlan0"]);
+  } finally {
+    s.kill("SIGKILL");
+    rmSync(run, { recursive: true, force: true });
+  }
+});
 
 test("the holder asks wpa_supplicant directly, from an address no filesystem holds", async () => {
   const e = fakeRoot();
