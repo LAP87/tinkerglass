@@ -90,13 +90,14 @@ pnpm install
         <h1>{app.fw?.platformName ?? "Goggles"} is recognized</h1>
       </div>
       <p class="lead">This build of tinkerglass can read the goggles, but it has no installer or mod
-        runtime for {app.fw?.platformName ?? "this model"} yet. Nothing was changed on them.</p>
+        runtime for {app.fw?.platformName ?? "this model"}{app.fw?.version ? ` ${app.fw.version}` : ""} yet.
+        Nothing was changed on them.</p>
       <dl class="facts">
         <dt>Model</dt><dd>{app.fw?.platformName ?? "unknown"} ({app.fw?.platform ?? "?"})</dd>
         <dt>Firmware</dt><dd>{app.fw?.version ?? "not in the contract"}</dd>
-        <dt>SELinux</dt><dd>{app.dev?.permissive ? "permissive" : "enforcing (not switched on this model yet)"}</dd>
+        <dt>SELinux</dt><dd>{app.dev?.permissive ? "permissive" : "enforcing (not switched by this build)"}</dd>
       </dl>
-      <p class="small muted">Root ADB is working. Goggles 2 installation and mods are the next step.</p>
+      <p class="small muted">Root ADB is working. Only verified builds are supported; nothing was changed.</p>
       <div class="row"><button onclick={app.disconnect}>Disconnect</button></div>
     </div>
   {:else if app.screen === "install"}

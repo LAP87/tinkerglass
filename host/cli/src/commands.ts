@@ -772,8 +772,12 @@ register("doctor", {
       if (!fw.platformSupported) {
         add("goggles", true, `${fw.platformName} (${fw.platform}), read-only`);
         add("firmware", fw.version !== null, `${fw.version ?? "unknown"} (${fw.status})`);
-        add("selinux", dev.permissive, dev.permissive ? "permissive" : "enforcing (not switched on Goggles 2 yet)");
-        add("mods", false, "not supported on Goggles 2 in this build yet; nothing was changed");
+        add("selinux", dev.permissive, dev.permissive ? "permissive" : fw.platform === "zv900"
+          ? "enforcing (no verified switch for this G2 build)"
+          : `enforcing (${fw.platformName} is not switched by this build)`);
+        add("mods", false, fw.platform === "zv900"
+          ? `not supported on ${fw.platformName} build ${fw.build ?? "unknown"} in this build; nothing was changed`
+          : `not supported on ${fw.platformName} in this build; nothing was changed`);
         const ro = (await dev.sh("grep ' /vendor ' /proc/mounts")).out;
         add("/vendor read-only", /\sro[,\s]/.test(ro), ro.trim().split(" ").slice(3, 4).join("") || "?");
         const df = (await dev.sh("df /vendor /data 2>/dev/null | tail -n 2")).out.trim().replace(/\s+/g, " ");

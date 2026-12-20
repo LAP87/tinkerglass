@@ -93,10 +93,12 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   const g2 = platformFirmwareInfo(platformFromProduct("e3t_zv900"), null);
   const unsupported = firmwareWarning(g2, true)!;
   assert.equal(unsupported.title, "DJI Goggles 2 is not supported");
-  assert.match(unsupported.body, /has no installer or mod runtime for it yet.*supports DJI Goggles 3 \(zv902\) only\. Nothing was changed on the goggles\./);
+  assert.match(unsupported.body, /has no tinkerglass runtime in this build\. Nothing was changed on the goggles\./);
   assert.equal(firmwareWarning(g2, false), null, "not connected: no warning");
-  const g2fw = firmwareWarning(g2FirmwareInfoFromBuild("10.00.81.84"), true)!;
-  assert.equal(g2fw.title, "Untested firmware 01.12.0000");
+  assert.equal(firmwareWarning(g2FirmwareInfoFromBuild("10.00.81.84"), true), null, "validated G2 build is supported");
+  const g2old = firmwareWarning(g2FirmwareInfoFromBuild("10.00.81.97"), true)!;
+  assert.equal(g2old.title, "DJI Goggles 2 build 01.14.0000 is not supported");
+  assert.match(g2old.body, /no verified data-only runtime in this build\. Nothing was changed on the goggles\./);
 });
 
 test("a restart (no steps from the core) moves on with the session's phase", () => {

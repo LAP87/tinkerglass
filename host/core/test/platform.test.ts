@@ -110,6 +110,10 @@ test("Goggles 2 SELinux switch is scoped to build 10.00.81.84 and reads the enfo
   const fw = g2FirmwareInfoFromBuild("10.00.81.84");
   assert.equal(fw.build, "10.00.81.84");
   assert.equal(fw.version, "01.12.0000");
+  assert.equal(fw.status, "supported");
+  assert.equal(fw.latest, "01.12.0000");
+  assert.equal(g2FirmwareInfoFromBuild("10.00.81.97").status, "untested");
+  assert.equal(g2FirmwareInfoFromBuild("10.00.81.97").latest, "01.12.0000");
   assert.equal(g2FirmwareInfoFromBuild("10.00.81.84|display").build, "10.00.81.84");
   assert.equal(g2FirmwareInfoFromBuild("10.00.81.97").version, "01.14.0000");
   assert.equal(g2FirmwareInfoFromBuild("10.00.99.99").version, null);

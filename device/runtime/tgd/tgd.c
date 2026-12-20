@@ -373,7 +373,12 @@ int tgd_arm(int on, char *err, size_t n) {
         return 0;
     }
     if (tgd_is_ram()) { snprintf(err, n, "boot start needs a real install, not a RAM one"); return -1; }
-    if (!tgd_layout_data()) {
+    if (tgd_layout_data()) {
+        char cur[TGC_PATH_MAX], bin[TGC_PATH_MAX];
+        tgd_current_path(cur, sizeof cur);
+        snprintf(bin, sizeof bin, "%s/%s", cur, TG_FILE_TGD);
+        if (!tgc_exists(bin)) { snprintf(err, n, "boot start is not installed (no current %s): reinstall", TG_FILE_TGD); return -1; }
+    } else {
         char rc[TGC_PATH_MAX];
         P(rc, TG_PATH_BOOT_RC);
         if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }

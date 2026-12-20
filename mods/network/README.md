@@ -265,8 +265,11 @@ recognized by `TG_LAYOUT=data` (the data-only runtime's environment).
   firmware and NVRAM paths are built in; no board INI is created), and waits for `wlan0`. The
   hotspot uses BusyBox `udhcpd` (no `dnsmasq` is installed there), with its config, pidfile and
   lease file in the run directory; `hostapd`/`wpa_supplicant` control requests (hotspot status and
-  `signal`) go straight to their control sockets because Goggles 2 has no `hostapd_cli`. **Not yet
-  validated on Goggles 2 hardware.**
+  `signal`) go straight to their control sockets because Goggles 2 has no `hostapd_cli`.
+  **Validated on the bench Goggles 2** (hotspot up/down through the UI switch and `tg dev open
+  network`, direct hostapd control-socket status, `udhcpd`, join timeout cleanup and `wlan0`
+  cleanup); **not yet validated** on G2: a successful join/DHCP lease, a client associating to
+  the hotspot, and the panel in a browser.
 - hostapd and wpa_supplicant run with control sockets in `sockets/` in the run directory (DJI's
   `/data/misc/wifi/sockets` is left alone): the program hands them their config and records their
   pids itself (they cannot write a pidfile in its run directory), also when their start failed or

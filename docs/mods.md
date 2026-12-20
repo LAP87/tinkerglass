@@ -509,6 +509,8 @@ device-native mod code runs with device privileges.
   `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
   menu, or a row on a mod's page in the console), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
+  On Goggles 2 the data layout inherited `TG_LAYOUT=data` and `TG_CURRENT_DIR=<installed version>`
+  are also set for mods and apps.
 
 ## A mod's own contract
 

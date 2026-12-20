@@ -38,4 +38,4 @@ duty of DJI's notes there (or sleeps through them for Off). On Goggles 2 it also
 worker thread and previews exist only with the buzzer API (not started on G2). Details and the options considered:
 [docs/architecture.md](../../docs/architecture.md#sounds).
 
-Experimental until it has been checked on the goggles ([docs/safety.md](../../docs/safety.md)).
+What has been checked on the goggles is in [docs/safety.md](../../docs/safety.md).

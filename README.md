@@ -29,6 +29,9 @@ app in Chrome or Edge (desktop or Android), click **Install**, and the mods show
 goggles' own menu. There is nothing to download and no account, the stock system partitions
 are never modified, and one click puts the goggles back the way they were.
 
+> Goggles 2 (`zv900`, verified build `10.00.81.84` / firmware `01.12.0000`) is also supported
+> through a data-only runtime with `./tg`; see [docs/safety.md](docs/safety.md).
+
 > [!WARNING]
 > **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600`; use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
 

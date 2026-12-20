@@ -1,7 +1,8 @@
 # Architecture
 
-tinkerglass turns a rooted DJI Goggles 3 into a small, safe mod platform. It has four parts that
-share one contract ([`contract/`](../contract)):
+tinkerglass turns a rooted DJI Goggles 3 (and, on a verified build with the data-only runtime, a
+Goggles 2) into a small, safe mod platform. It has four parts that share one contract
+([`contract/`](../contract)):
 
 | Part | Where it runs | Language | Directory |
 |---|---|---|---|
@@ -83,8 +84,9 @@ executed in `u:r:dji_glasses:s0` through `runcon`. The saved command creates
 to `sound=Off` and `all=1`. DJI starts `dji_audio` before `upgrade_test` loads the saved command,
 so the stock boot chime can begin for a fraction of a second before that command cuts it off. G2 input is the `gpio_keys`
 KEY_PROG3 back button and the `cyttsp5_mt` touchpad (tap OK, swipe directions, two-finger tap
-Back); `core.display`'s console key uses the back button on the home screen. `core.hub`, the USB
-mode and the control link stay unavailable in the data-only layout and fail closed.
+Back); `core.display`'s console key uses the back button on the home screen. The USB mode and
+the control link stay unavailable in the data-only layout; `core.hub` starts, but its IMU
+provider reports `TG_HUB_E_UNAVAILABLE` without spawning a helper.
 
 
 Why `/data/tinkerglass`, and why labeled `system_data_file`: under enforcing SELinux the stock UI

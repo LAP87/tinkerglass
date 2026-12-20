@@ -49,9 +49,11 @@ export async function g2SelinuxSwitch(dev: Device, fw: FirmwareInfo): Promise<Se
 
 /** The one sentence for a model or build this build does not support, before any device change. */
 export const platformUnsupported = (fw: FirmwareInfo): string => {
-  if (fw.platform === g2Root.platform && fw.build)
-    return `${fw.platformName} build ${fw.build} has no verified data-only runtime or SELinux switch in this build; ` +
-      `nothing was changed on the goggles.`;
+  if (fw.platform === g2Root.platform)
+    return fw.build
+      ? `${fw.platformName} build ${fw.build} has no verified data-only runtime or SELinux switch in this build; ` +
+        `nothing was changed on the goggles.`
+      : `${fw.platformName} has no verified data-only runtime build in this build; nothing was changed on the goggles.`;
   const target = platformInfo(contract.platform);
   return `${fw.platformName} (${fw.platform}) is recognized, but this build of tinkerglass has no installer or mod runtime for it yet; ` +
     `it supports ${target?.name ?? contract.platform} (${contract.platform}) only. Nothing was changed on the goggles.`;

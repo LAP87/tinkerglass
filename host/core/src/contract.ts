@@ -137,15 +137,17 @@ export function g2FirmwareInfoFromBuild(build: string): FirmwareInfo {
   const head = build.split("|")[0].trim();
   const version = head ? g2Root.android_builds[head] ?? null : null;
   const runtime = g2BuildSupported(head);
+  const supportedVersion = Object.entries(g2Root.android_builds)
+    .filter(([b]) => Object.hasOwn(g2Root.selinux.builds, b)).map(([, v]) => v).at(-1) ?? null;
   return {
     ...g2FirmwareInfo(null),
     version,
-    status: version ? "untested" : "unknown",
+    status: runtime ? "supported" : version ? "untested" : "unknown",
     build: head || null,
     platformSupported: runtime,
     installLayout: "data",
     bootStart: runtime,
-    latest: Object.values(g2Root.android_builds).at(-1) ?? g2FirmwareInfo(null).latest,
+    latest: supportedVersion ?? version ?? g2FirmwareInfo(null).latest,
     bootStartNote: runtime
       ? `${g2Root.name} ${version ?? head}: data-only runtime under ${device.paths.data_root}; the /cache/upgrade_test trigger starts it once boot start is armed`
       : `${g2Root.name} build ${head || "unknown"} has no verified data-only runtime in this build`,

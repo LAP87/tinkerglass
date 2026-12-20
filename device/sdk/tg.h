@@ -42,7 +42,7 @@ enum tg_path_kind {
     TG_PATH_KIND_RUN = 1,    /* run/<mod>/    cleared on every start, RAM-like scratch */
     TG_PATH_KIND_DATA = 2,   /* data/<mod>/   user data, survives updates */
     TG_PATH_KIND_CONFIG = 3, /* config/<mod>.conf  key=value settings (read with cfg_get) */
-    TG_PATH_KIND_FILES = 4,  /* the mod's installed files (read-only, /vendor) */
+    TG_PATH_KIND_FILES = 4,  /* the mod's installed files (read-only; /vendor, or the G2 data version dir) */
 };
 
 typedef struct tg_host {

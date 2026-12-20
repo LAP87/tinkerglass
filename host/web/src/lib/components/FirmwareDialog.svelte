@@ -9,7 +9,7 @@
 <div class="scrim" role="presentation">
   <div class="card dialog" role="alertdialog" aria-labelledby="fw-title" aria-describedby="fw-body" aria-modal="true">
     <span class="ico"><Icon name="alert" size={28} /></span>
-    {#if q.fw.platform === "zv900"}
+    {#if q.fw.platform === "zv900" && q.fw.version === "01.05.0000"}
       <h2 id="fw-title">Set up root ADB on DJI Goggles 2?</h2>
       <div id="fw-body" class="stack tight">
         <p>

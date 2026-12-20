@@ -100,6 +100,10 @@ describe("data layout", () => {
     assert.equal(read(r, "data/tinkerglass/log/keep"), "l\n");
     assert.ok(existsSync(dataPath(r, "")), "data root kept while config/data stay");
     assert.deepEqual(triggerFiles(r), { tag: "", block: "" });
+    const armAfter = tgd(r, "arm");
+    assert.equal(armAfter.ok, false, "cannot arm without an installed current version");
+    assert.match(String(armAfter.error), /not installed/);
+    assert.deepEqual(triggerFiles(r), { tag: "", block: "" });
     assert.equal(tgd(r, "uninstall", "--purge").ok, true);
     assert.ok(!existsSync(dataPath(r, "")));
   });

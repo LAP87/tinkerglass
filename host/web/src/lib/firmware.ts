@@ -10,6 +10,12 @@ export interface FirmwareWarning {
 
 export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean, enforcing: string | null = null): FirmwareWarning | null {
   if (connected && fw && !fw.platformSupported) {
+    if (fw.platform === "zv900") {
+      return {
+        title: fw.version ? `${fw.platformName} build ${fw.version} is not supported` : `${fw.platformName} is not supported`,
+        body: enforcing ?? `${fw.bootStartNote ?? `${fw.platformName} has no tinkerglass runtime in this build`}. Nothing was changed on the goggles.`,
+      };
+    }
     const target = platformInfo(device.platform);
     return {
       title: `${fw.platformName} is not supported`,
