@@ -209,9 +209,12 @@ Result:
   `VirtualLvManager::triggerVirtualToggleRequestByIMU`, both through that library's GOT. On
   Goggles 2 the single call is `VstManager::handleUserInputByTappingImu` (which tail-calls
   `triggerVstToggleRequest`). core.display points the slot(s) at a filter that drops a tap
-  while the setting is off and Real View is closed; a tap that would close it passes. The same message from a `test:7` client
+  while the setting is off and Real View is closed; a tap that would close it passes. On Goggles 3
+  the same message from a `test:7` client
   (`dji_mb_ctrl -S test -R diag -g 28 -t 0 -s 0x53 -c 2 -a 40 000000000000000000000000000300010a0000`)
-  is a tap for tests. DJI opens Real View only while the proximity sensor sees a head.
+  is a tap for tests; on Goggles 2 `UserInputManager::handleUserInput` only takes the tap from imu:2
+  (source host `0x1902`), so that message does not reach the hook. DJI opens Real View only while
+  the proximity sensor sees a head.
 
 ### Failure handling: fall back to stock, name the suspect
 
