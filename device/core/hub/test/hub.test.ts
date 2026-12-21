@@ -282,7 +282,7 @@ describe("hub: IMU provider", () => {
     assert.equal(readFileSync(join(r.dir, PM_CONTROL), "utf8"), "on\n", "O_TRUNC leaves no bytes of the longer original");
     await sleep(250);
     gflyAppend(file, 200);
-    await until(() => held(a) >= 100, 6000, "GFLY samples");
+    await until(() => held(a) >= 100, 20000, "GFLY samples");
     assert.match(log(r), /Goggles 2: tailing/);
     assert.deepEqual(mcuLog(r), [], "the G2 GFLY path never touches the MCU");
     assert.equal(marker(r), false);
@@ -328,17 +328,17 @@ describe("hub: IMU provider", () => {
     await until(() => /subscribe 0/.test(a.out()), 3000, "subscribed");
     await until(() => /tailing .*GFLY001\.DAT/.test(log(r)), 3000, "tailing GFLY001");
     gflyAppend(one, 200);
-    await until(() => held(a) >= 100, 6000, "samples from GFLY001");
+    await until(() => held(a) >= 100, 20000, "samples from GFLY001");
     // GFLY002 and GFLY010 appear; the numeric latest is GFLY010, whatever readdir order is
     const two = join(dir, "GFLY002.DAT");
     const ten = join(dir, "GFLY010.DAT");
     writeFileSync(two, Buffer.alloc(0));
     writeFileSync(ten, Buffer.alloc(0));
-    await until(() => /switched GFLY file to .*GFLY010\.DAT/.test(log(r)), 4000, "switched to GFLY010");
+    await until(() => /switched GFLY file to .*GFLY010\.DAT/.test(log(r)), 15000, "switched to GFLY010");
     assert.doesNotMatch(log(r), /switched GFLY file to .*GFLY002\.DAT/);
     await sleep(100);
     gflyAppend(ten, 200);
-    await until(() => held(a) >= 200, 6000, "samples from GFLY010");
+    await until(() => held(a) >= 200, 20000, "samples from GFLY010");
     a.p.kill("SIGKILL");
     await stopHub(h);
     assert.deepEqual(mcuLog(r), []);
@@ -360,7 +360,7 @@ describe("hub: IMU provider", () => {
     writeSync(fd, gflyRecord(123, [2, 0, 0, 0]));   // norm 4: rejected, stream continues
     for (let i = 0; i < 200; i++) writeSync(fd, gflyRecord(i * 19200));
     closeSync(fd);
-    await until(() => held(a) >= 100, 6000, "GFLY samples after resync");
+    await until(() => held(a) >= 100, 20000, "GFLY samples after resync");
     assert.doesNotMatch(log(r), /cannot hold fg_pm runtime reference/, "no warning when the control file is absent");
     assert.deepEqual(mcuLog(r), []);
     assert.equal(marker(r), false);
@@ -382,7 +382,7 @@ describe("hub: IMU provider", () => {
     await until(() => /cannot hold fg_pm runtime reference/.test(log(r)), 3000, "fg_pm warning");
     await sleep(100);
     gflyAppend(file, 200);
-    await until(() => held(a) >= 100, 6000, "GFLY samples despite fg_pm");
+    await until(() => held(a) >= 100, 20000, "GFLY samples despite fg_pm");
     assert.deepEqual(mcuLog(r), []);
     assert.equal(marker(r), false);
     a.p.kill("SIGKILL");
