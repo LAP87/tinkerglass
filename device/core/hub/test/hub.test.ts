@@ -100,7 +100,7 @@ async function run(r: Root, ...args: string[]): Promise<string> {
   await exited(c.p);
   return c.out();
 }
-/** samples counted by a `hold` client so far (it prints a line per 50) */
+/** samples counted by a `hold` client so far (it prints a line per 10) */
 const held = (c: Client) => [...c.out().matchAll(/samples (\d+)/g)].reduce((s, m) => s + Number(m[1]), 0);
 
 async function stopHub(h: ChildProcess) {
@@ -267,6 +267,18 @@ describe("hub: IMU provider", () => {
     for (let i = 0; i < count; i++) writeSync(fd, gflyRecord((startTick + i * 19200) >>> 0));
     closeSync(fd);
   }
+  /** Append `count` records in slices the hub's client socket holds without dropping samples,
+   *  waiting for the `hold` client to consume each slice first (a loaded host is not a slow client). */
+  async function gflyStream(file: string, a: Client, already: number, count = 200, startTick = 0): Promise<number> {
+    let got = already;
+    for (let i = 0; i < count; i += 40) {
+      const n = Math.min(40, count - i);
+      gflyAppend(file, n, (startTick + i * 19200) >>> 0);
+      got += Math.floor(n / 2);
+      await until(() => held(a) >= got, 10000, `GFLY samples ${got}`);
+    }
+    return got;
+  }
 
   test("Goggles 2: GFLY tailer publishes decimated 100 Hz pose, holds fg_pm and restores its original value", async () => {
     const r = makeRoot();
@@ -281,8 +293,7 @@ describe("hub: IMU provider", () => {
     await until(() => read(r, PM_CONTROL) === "on\n", 3000, "fg_pm held");
     assert.equal(readFileSync(join(r.dir, PM_CONTROL), "utf8"), "on\n", "O_TRUNC leaves no bytes of the longer original");
     await sleep(250);
-    gflyAppend(file, 200);
-    await until(() => held(a) >= 100, 20000, "GFLY samples");
+    await gflyStream(file, a, 0);
     assert.match(log(r), /Goggles 2: tailing/);
     assert.deepEqual(mcuLog(r), [], "the G2 GFLY path never touches the MCU");
     assert.equal(marker(r), false);
@@ -327,8 +338,7 @@ describe("hub: IMU provider", () => {
     const a = client(r, "a", "hold");
     await until(() => /subscribe 0/.test(a.out()), 3000, "subscribed");
     await until(() => /tailing .*GFLY001\.DAT/.test(log(r)), 3000, "tailing GFLY001");
-    gflyAppend(one, 200);
-    await until(() => held(a) >= 100, 20000, "samples from GFLY001");
+    const first = await gflyStream(one, a, 0);
     // GFLY002 and GFLY010 appear; the numeric latest is GFLY010, whatever readdir order is
     const two = join(dir, "GFLY002.DAT");
     const ten = join(dir, "GFLY010.DAT");
@@ -337,8 +347,7 @@ describe("hub: IMU provider", () => {
     await until(() => /switched GFLY file to .*GFLY010\.DAT/.test(log(r)), 15000, "switched to GFLY010");
     assert.doesNotMatch(log(r), /switched GFLY file to .*GFLY002\.DAT/);
     await sleep(100);
-    gflyAppend(ten, 200);
-    await until(() => held(a) >= 200, 20000, "samples from GFLY010");
+    await gflyStream(ten, a, first);
     a.p.kill("SIGKILL");
     await stopHub(h);
     assert.deepEqual(mcuLog(r), []);
@@ -358,9 +367,8 @@ describe("hub: IMU provider", () => {
     const fd = openSync(file, "a");
     writeSync(fd, Buffer.from([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12]));
     writeSync(fd, gflyRecord(123, [2, 0, 0, 0]));   // norm 4: rejected, stream continues
-    for (let i = 0; i < 200; i++) writeSync(fd, gflyRecord(i * 19200));
     closeSync(fd);
-    await until(() => held(a) >= 100, 20000, "GFLY samples after resync");
+    await gflyStream(file, a, 0);
     assert.doesNotMatch(log(r), /cannot hold fg_pm runtime reference/, "no warning when the control file is absent");
     assert.deepEqual(mcuLog(r), []);
     assert.equal(marker(r), false);
@@ -381,8 +389,7 @@ describe("hub: IMU provider", () => {
     await until(() => /subscribe 0/.test(a.out()), 3000, "subscribed");
     await until(() => /cannot hold fg_pm runtime reference/.test(log(r)), 3000, "fg_pm warning");
     await sleep(100);
-    gflyAppend(file, 200);
-    await until(() => held(a) >= 100, 20000, "GFLY samples despite fg_pm");
+    await gflyStream(file, a, 0);
     assert.deepEqual(mcuLog(r), []);
     assert.equal(marker(r), false);
     a.p.kill("SIGKILL");
