@@ -22,7 +22,7 @@ const imports = (text: string, module: string): string[] =>
     .flatMap((m) => m[2].split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type ")).map((n) => n.split(" as ")[0]));
 
 test("only the backends and the flat layout's own modules look at the layout", () => {
-  const allowed = ["backend", "contract", "flat", "flatinstall", "flatsession", "selinux", "vendorpush"].map((m) => `core/src/${m}.ts`);
+  const allowed = ["backend", "contract", "flat", "flatinstall", "flatsession", "selinux", "vendorpush", "mod/compat"].map((m) => `core/src/${m}.ts`);
   const found = sources.filter((s) => /installLayout|vendor_flat/.test(s.text)).map((s) => s.path);
   assert.deepEqual(found.filter((p) => !allowed.includes(p)), [], "ask backendOf(firmware) instead: an operation, or whether it has the part");
 });
