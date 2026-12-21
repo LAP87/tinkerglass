@@ -166,13 +166,18 @@ On Goggles N3 (`zv300`), results are on fw `01.00.0900` (build 29024): the enfor
 backend, boot start and root ADB are validated there (rows below) on one unit. Testers installed and ran
 mods on a few more units with the same firmware; other N3 firmware is untested.
 
-On Goggles 2 (`zv900`), the earlier development branch (`users/LAP87/g2-support`, build
-`138cce51`) was validated on a bench G2 (`ro.dji.build.version` `10.00.81.84`, fw `01.12.0000`) on
-2026-12-20/21: data-only install/start/stop/reboot, saved-command SELinux switch and audio muting,
-GFLY IMU samples and `fg_pm` hold/release, background live refresh, network hotspot, OSD fonts,
-sounds default, touchpad/Back input. **This port to the current main architecture has not yet
-been validated on G2 hardware** (no G2 was connected during integration); it is host-tested and
-NDK-built for `zv900`, `zv902` and `zv300`. Re-validate on a bench G2 before release.
+On Goggles 2 (`zv900`), the ported build `v0.5.0-dev-8254eb92-1c9f1e93` was validated on a bench G2
+(`e3t_zv900`, `ro.dji.build.version` `10.00.81.84`, fw `01.12.0000`) on 2026-12-21: data-only
+install and in-place session switch, `tg reboot` through the saved command (started in
+`u:r:start_dji_system:s0` 4.0 s after power-on, SELinux already permissive at `0x12c85b4`,
+boot session healthy 5/5, `last_boot ok`, attempts 0/2, trigger re-planted, `dji_audio` stopped,
+both mute markers present, no `core.link` process), GFLY IMU samples (20 and 50 samples, no
+gaps, `fg_pm` `auto` restored), touchpad console driving, live background refresh in one UI pid,
+OSD font hooks and sounds Off/all. The earlier development branch (`users/LAP87/g2-support`,
+build `138cce51`) had also validated network hotspot, OSD overlay hooks, template/crashtest
+loading and `tg adb` host tests. Not yet validated on this port: network hotspot/join, OSD
+overlay with an aircraft, uploaded goggles font, `crashtest` modes, fullscreen/video-plane apps,
+V01.05 stock-mode root-ADB setup, other G2 builds, and uninstall/rollback on G2.
 
 | Item | Status |
 |---|---|
@@ -335,7 +340,7 @@ NDK-built for `zv900`, `zv902` and `zv300`. Re-validate on a bench G2 before rel
 | `tg screencast --serve` and `--stop` (the bridge's `--network` and `--stop` launch arguments): a network cast started and ended from the PC, never falling back to USB without a link | **validated on hardware** (2026-12-09, RAM push of `screencast` and `network` on the stack build v0.3.0-e9acc3d3, joined WPA2 home network, liveview, no drone linked): with Network on, `--serve` started the bridge in network mode (TCP 47800, discovery UDP 47801) in 0.9 s; `tg screencast --discover` cast for 14 s at 48 fps, 606 frames decoded at 1920x1080; `--stop` ended the bridge (`stopped the Screen Cast bridge`), a second one said none was running; with Network off, `--serve` failed with `the network mod has no link to give` and left no bridge, status file or USB claim. The request path is host-tested too (`mods/screencast/test/bridge.test.ts`, `host/cli/test/serve.test.ts`) |
 | The same build: stop from the menu after a network cast | **validated on hardware** (2026-12-07): the tap on the running entry logged `stopping`, the toggle went off and no bridge process remained; the Apps toggle then took the network down |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); the G2 GFLY provider, `fg_pm` hold/release with exact original restore and rotation are host-tested in this tree; **not yet validated** on hardware in this port (the earlier G2 branch validated the GFLY provider on a bench G2 on 2026-12-21) |
-| Goggles 2 (`zv900`) data-only runtime, data backend, onboarding/input and mods/core changes (this port) | host-tested (`device/runtime/tgd/test/tgd-data.test.ts`, `host/core/test/{data-backend,g2,platform,compat,input,backend,plan}.test.ts`, `device/core/link/test/link.test.ts`, `device/core/hub/test/hub.test.ts`, `mods/{sounds,network,background,osd_fonts}/test`, `host/cli/test/{g2-cli,adb-g2,status}.test.ts`, `host/web/test/{app-usb,webadb,progress}.test.ts`); `pnpm test` 1501 pass / 9 skip; NDK builds `zv900`, `zv902` and `zv300`; `tg dev check --target=g2 --strict` 6/6 supported mods. **Not yet validated on G2 hardware in this port**; the earlier G2 branch validated the behaviours on a bench G2 on 2026-12-20/21. |
+| Goggles 2 (`zv900`) data-only runtime, data backend, onboarding/input and mods/core changes (this port) | host-tested (`device/runtime/tgd/test/tgd-data.test.ts`, `host/core/test/{data-backend,g2,platform,compat,input,backend,plan}.test.ts`, `device/core/link/test/link.test.ts`, `device/core/hub/test/hub.test.ts`, `mods/{sounds,network,background,osd_fonts}/test`, `host/cli/test/{g2-cli,adb-g2,status}.test.ts`, `host/web/test/{app-usb,webadb,progress}.test.ts`); `pnpm test` 1501 pass / 9 skip; NDK builds `zv900`, `zv902` and `zv300`; `tg dev check --target=g2 --strict` 6/6 supported mods. **Validated on hardware** on a bench G2 (`e3t_zv900`, build `10.00.81.84`, fw `01.12.0000`, 2026-12-21, `v0.5.0-dev-8254eb92-1c9f1e93`): data-only install and in-place switch (5/5 modules healthy, no `/vendor` writes), `tg reboot` via the saved command (`start_dji_system`, SELinux permissive at `0x12c85b4`, `last_boot ok`, attempts 0/2, trigger planted, `dji_audio` stopped, mute markers, `core.link` not started), GFLY IMU 20/50 samples with gaps=0 and `fg_pm auto` restored before and after reboot, touchpad driving the console (`tg ui open/go/set/back/close`), background Stars→Aurora→Stars live in one pid, OSD fonts and sounds Off/all logged. Hardware validation found and fixed the G2 Android 9 `adb shell -T` (pty fallback) and host-start `dji_services` domain issues. **Not yet validated** on this port: network hotspot/join, aircraft OSD overlay, uploaded goggles font, `crashtest` modes, fullscreen/video-plane apps, V01.05 root-ADB, other G2 builds, uninstall/rollback on G2. |
 | Goggles 2 `tg adb` stock-mode root setup (V01.05) | host-tested with fake USB: recognizes the G2 identity and version reply, gates on build field 70, briefly writes the two Wi-Fi network names to create `/data/enable_uvc`, restores and confirms the original SSID, refuses newer firmware before any write and asks for a power-cycle. **Not yet validated** on Goggles 2 hardware |
 | Hub socket from the ADB shell (`su`) in a permissive session | **validated on hardware** (under enforcing `su` may not connect) |
 | PC Display head tracking through the hub | host-tested in the PC Display checkout; **not yet validated** on hardware |

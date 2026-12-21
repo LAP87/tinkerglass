@@ -44,9 +44,19 @@ Newest first.
   `core.hub` serves G2 IMU from the FlyCtrl GFLY log with an `fg_pm` runtime-PM hold (original
   value restored, O_TRUNC write). `core.link` is not started in the G2 session (the host server
   over ADB still uses the bundled binary).
-- Host-tested in this tree (`pnpm test`: 1501 pass, 9 skip) and NDK-built for `zv900`, `zv902`
-  and `zv300`; **not yet re-validated on G2 hardware in this tree** (the earlier G2 branch was
-  validated on a bench G2 on 2026-12-20/21).
+- Validated on a bench G2 (`e3t_zv900`, `ro.dji.build.version` `10.00.81.84`, firmware
+  `01.12.0000`) on 2026-12-21 with `v0.5.0-dev-8254eb92-1c9f1e93`: installation and in-place
+  switch under `/data/tinkerglass`, healthy 5/5, `tg reboot` through the saved command
+  (`start_dji_system`, SELinux already permissive at `0x12c85b4`, `last_boot ok`, attempts 0/2,
+  trigger re-planted, `dji_audio` stopped, mute markers present, no `core.link` process), GFLY
+  IMU 20 and 50 samples with no gaps and exact `fg_pm` restore, touchpad console driving
+  (`tg ui open/go/set/back/close`), live background refresh in one UI pid, OSD fonts and sounds
+  Off/all. Fixed during hardware validation: `adb shell -T` fallback for G2's Android 9 adbd and
+  no `dji_services` domain transition when the host server starts G2's `tgd`. Host tests in this
+  tree (`pnpm test`: 1501 pass, 9 skip) and NDK builds for `zv900`, `zv902` and `zv300` pass.
+  Not yet validated on this port: network hotspot/join, OSD overlay with an aircraft, uploaded
+  goggles font, `crashtest` crash/hang modes, fullscreen/video-plane apps, V01.05 root-ADB setup,
+  other G2 builds, and uninstall/rollback on G2.
 
 ### Goggles N3
 
