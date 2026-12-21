@@ -648,8 +648,11 @@ Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length
 Hardware that has room for one user belongs to the hub (`core.hub`, a core process `tgd` runs
 with every session), not to a mod. A program uses it as a client through
 [`device/sdk/tg_hub.h`](../device/sdk/tg_hub.h) (header only; include it, link `-lm` if you
-use `tg_hub_imu_ypr`). Today there is one topic, the head IMU (`TG_HUB_TOPIC_IMU`): the MCU's
-attitude at 100 Hz as a unit quaternion, no drone needed.
+use `tg_hub_imu_ypr`). Today there is one topic, the head IMU (`TG_HUB_TOPIC_IMU`): gear attitude
+at 100 Hz as a unit quaternion, no drone needed. On Goggles 3 and N3 it is the MCU stream; on
+Goggles 2 (`TG_LAYOUT=data`) it is decoded from the FlyCtrl GFLY log (200 Hz records decimated to
+100 Hz) with an `fg_pm` runtime-PM hold while subscribed; `TG_HUB_E_UNAVAILABLE` means no readable
+GFLY file yet.
 
 ```c
 #include "tg_hub.h"

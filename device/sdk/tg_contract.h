@@ -47,6 +47,8 @@
 #define TG_PATH_USB_NODES "/dev/bus/usb"
 #define TG_PATH_BOOT_MUSIC_MARKER "/tmp/boot_music_play_done"
 #define TG_PATH_MUTE_SOUND "/cache/mute_sound"
+#define TG_PATH_GFLY_DIR "/blackbox/gls_flyctrl"
+#define TG_PATH_FG_PM_CONTROL "/sys/bus/platform/devices/f2600000.fg_pm/power/control"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"

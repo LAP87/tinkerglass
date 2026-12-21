@@ -53,7 +53,9 @@
     "usb_sysfs": "/sys/bus/usb/devices",
     "usb_nodes": "/dev/bus/usb",
     "boot_music_marker": "/tmp/boot_music_play_done",
-    "mute_sound": "/cache/mute_sound"
+    "mute_sound": "/cache/mute_sound",
+    "gfly_dir": "/blackbox/gls_flyctrl",
+    "fg_pm_control": "/sys/bus/platform/devices/f2600000.fg_pm/power/control"
   },
   "files": {
     "index": "index",

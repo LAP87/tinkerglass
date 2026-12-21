@@ -85,8 +85,11 @@ to `sound=Off` and `all=1`. DJI starts `dji_audio` before `upgrade_test` loads t
 so the stock boot chime can begin for a fraction of a second before that command cuts it off. G2 input is the `gpio_keys`
 KEY_PROG3 back button and the `cyttsp5_mt` touchpad (tap OK, swipe directions, two-finger tap
 Back); `core.display`'s console key uses the back button on the home screen. The USB mode and
-the control link stay unavailable in the data-only layout; `core.hub` starts, but its IMU
-provider reports `TG_HUB_E_UNAVAILABLE` without spawning a helper.
+the control link stay unavailable in the data-only layout. `core.hub` starts and serves the IMU
+from the newest FlyCtrl GFLY log (`/blackbox/gls_flyctrl/GFLY*.DAT`): a helper tails the file,
+decodes the 200 Hz `0x4A4D` quaternion records and publishes every second sample on the same
+100 Hz `TG_HUB_TOPIC_IMU` interface, holding one `fg_pm` runtime-PM reference while subscribed so
+M7/ICC does not suspend after ~300 s.
 
 
 Why `/data/tinkerglass`, and why labeled `system_data_file`: under enforcing SELinux the stock UI
@@ -639,10 +642,13 @@ validated on hardware):
   the session run the stopper when they find it). Only the two fixed payloads ever reach
   `imu:2` (`mcu.h` has nothing else). `tinkerglass_hub -Z` by hand sends the stop unless a hub
   runs (that hub owns the stream; a stop from outside would break its clients); `-f` sends it
-  anyway. On Goggles 2 (`TG_LAYOUT=data`) there is no `media_service/media_player` route and no
-  MCU quaternion stream: the provider reports `TG_HUB_E_UNAVAILABLE` once per subscriber
-  without spawning a helper, starting the stream or retrying. The GFLY userspace file is not a
-  DUSS provider and is not used by the hub.
+  anyway. On Goggles 2 (`TG_LAYOUT=data`) there is no `media_service/media_player` route. The
+  helper instead tails the newest `/blackbox/gls_flyctrl/GFLY*.DAT`, decodes `0x4A4D` records
+  (payload bytes XOR `tick & 0xff`, 3.84 MHz tick, quaternion at payload +54) and publishes every
+  second sample as 100 Hz `tg_hub_imu`. `fg_pm` `power/control` is held at `on` while subscribed
+  and restored on exit; GFLY file rotation is followed every 250 ms. Without a readable GFLY file
+  it exits 3, the hub reports `TG_HUB_E_UNAVAILABLE` and retries like the DUSS path. No MCU
+  marker or stopper is used on G2.
 
 ### Backgrounds
 

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { device } from "../../../../host/core/src/contract.ts";
@@ -225,15 +225,50 @@ describe("hub: IMU provider", () => {
     assert.match(log(r), /stopper done/);
   });
 
-  test("Goggles 2 data layout: IMU is unavailable, no helper or MCU traffic", async () => {
+  test("Goggles 2 data layout: GFLY tailer publishes decimated 100 Hz pose and holds fg_pm", async () => {
+    const r = makeRoot({ TG_LAYOUT: "data" });
+    const dir = join(r.dir, "blackbox/gls_flyctrl");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "GFLY001.DAT");
+    writeFileSync(file, Buffer.alloc(0x100));
+    const pmDir = join(r.dir, "sys/bus/platform/devices/f2600000.fg_pm/power");
+    mkdirSync(pmDir, { recursive: true });
+    writeFileSync(join(pmDir, "control"), "auto\n");
+    const h = await startHub(r);
+    const a = client(r, "a", "hold");
+    await until(() => /subscribe 0/.test(a.out()), 3000, "subscribed");
+    await until(() => read(r, "sys/bus/platform/devices/f2600000.fg_pm/power/control") === "on\n", 3000, "fg_pm held");
+    await sleep(200);
+    const fd = openSync(file, "a");
+    let tick = 0;
+    for (let i = 0; i < 200; i++, tick += 19200) {
+      const rec = Buffer.alloc(100);
+      rec[0] = 0x55; rec.writeUInt16LE(100, 1); rec.writeUInt16LE(0x4A4D, 4); rec.writeUInt32LE(tick >>> 0, 6);
+      const payload = Buffer.alloc(88);
+      payload.writeFloatLE(1, 54); payload.writeFloatLE(0, 58); payload.writeFloatLE(0, 62); payload.writeFloatLE(0, 66);
+      const key = tick & 0xff;
+      for (let j = 0; j < 88; j++) rec[10 + j] = payload[j] ^ key;
+      writeSync(fd, rec);
+    }
+    closeSync(fd);
+    await until(() => held(a) >= 100, 6000, "GFLY samples");
+    assert.match(log(r), /Goggles 2: tailing/);
+    assert.deepEqual(mcuLog(r), [], "the G2 GFLY path never touches the MCU");
+    assert.equal(marker(r), false);
+    a.p.kill("SIGKILL");
+    await stopHub(h);
+    await until(() => read(r, "sys/bus/platform/devices/f2600000.fg_pm/power/control") === "auto\n", 3000, "fg_pm released");
+    assert.deepEqual(mcuLog(r), []);
+  });
+
+  test("Goggles 2 data layout without GFLY files: unavailable, no MCU traffic", async () => {
     const r = makeRoot({ TG_LAYOUT: "data" });
     const h = await startHub(r);
     const a = client(r, "a", "hold");
     await until(() => /event -5/.test(a.out()), 3000, "TG_HUB_E_UNAVAILABLE on G2");
     assert.deepEqual(mcuLog(r), [], "neither start nor stop");
     assert.equal(marker(r), false);
-    assert.match(log(r), /MCU attitude stream not available on Goggles 2/);
-    assert.doesNotMatch(log(r), /helper pid/);
+    assert.match(log(r), /GFLY files are not readable|helper exited with 3/);
     await sleep(2500);
     assert.deepEqual(mcuLog(r), []);
     assert.equal(starts(r), 0);
