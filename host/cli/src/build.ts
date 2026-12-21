@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
+import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, versionRoot, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
@@ -382,23 +382,26 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 
   // runtime
   say("runtime");
-  const { flat } = firmwareInfo(null);
+  const fwInfo = firmwareInfo(null), flat = fwInfo.flat;
+  const dataLayout = versionRoot(fwInfo) === device.paths.data_root;   // Goggles 2: no boot rc or USB mode
   // tgd fills the control protocol's TgdStatus struct (state.c, shared with core.link): headers only
   const pb = join(root, "device/lib/nanopb");
   compile("exe", device.files.tgd, [...tgdSources(root, !!flat), join(common, "tgc.c")],
     { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
-  compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
+  if (!dataLayout) compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
   if (flat) {
     // what boot.flat.rc starts tgd with (docs/architecture.md, "Two layouts, two backends")
     compile("lib", "lib/bootstrap.so", [join(root, "device/runtime/boot/bootstrap.c")]);
   }
-  const rcRel = device.files.boot_rc;
-  const rcSrc = join(root, flat ? "device/runtime/boot/boot.flat.rc" : "device/runtime/boot/boot.rc");
-  const rcText = readFileSync(rcSrc, "utf8");
-  if (flat) checkFlatBootRc(rcText, flat); else checkBootRc(rcText);
-  copyFileSync(rcSrc, join(stage, rcRel));
-  files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
+  if (!dataLayout) {
+    const rcRel = device.files.boot_rc;
+    const rcSrc = join(root, flat ? "device/runtime/boot/boot.flat.rc" : "device/runtime/boot/boot.rc");
+    const rcText = readFileSync(rcSrc, "utf8");
+    if (flat) checkFlatBootRc(rcText, flat); else checkBootRc(rcText);
+    copyFileSync(rcSrc, join(stage, rcRel));
+    files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
+  }
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
   for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {
     const rel = `${device.files.ui_fonts}/${f}`;
