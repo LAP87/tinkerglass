@@ -405,13 +405,21 @@ hardware or with a real private repository.
 The preview shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
 
-## Checking N3 compatibility
+## Checking N3, Goggles 2 and G3 compatibility
 
 Goggles N3 (`zv300`, firmware `01.00.0900`) keeps SELinux enforcing and uses the flat `/vendor`
 layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
 `/data/tinkerglass/current`, `/vendor` cannot gain directories, and RAM tries and the tinkerglass
 USB mode are unavailable. A schema 3 mod installs there only when `platforms` lists `zv300` with a
 range covering the firmware, and its code must respect those constraints.
+
+Goggles 2 (`zv900`, build `10.00.81.84` / firmware `01.12.0000`) uses a data-only layout: versions
+live under `/data/tinkerglass/v<ver>-<id>` with `/data/tinkerglass/current`, there are no `/vendor`
+writes or remounts and no `boot.rc`, and RAM tries and the tinkerglass USB mode are unavailable.
+The session starts `core.hub` (GFLY IMU log) but not `core.link`. A mod must use the contract's
+`keys_g2` input model (Back button and `cyttsp5_mt` touchpad), resolve files through
+`TG_CURRENT_DIR` / the SDK, and avoid G3-only EW/UI offsets and core assumptions; the G2 profile
+checks these too.
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 
@@ -420,13 +428,14 @@ range covering the firmware, and its code must respect those constraints.
 | `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
+| `tg dev check --target=g2 ...` | use the Goggles 2 (`zv900`) profile with its data/input/UI/core rules |
 | `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version) |
 | `tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
 | `tg dev check --list-rules` | print the rule catalogue |
 
 It is also a library in [`host/core/src/mod/compat.ts`](../host/core/src/mod/compat.ts):
 `checkModDir(dir, opts)`, `checkRelease(zip, opts)`, `checkManifest(manifest, opts)`,
-`getCompatProfile("n3" | "g3")` and `COMPAT_RULES`. A rule is an entry in `COMPAT_RULES` with a
+`getCompatProfile("n3" | "g2" | "g3")` and `COMPAT_RULES`. A rule is an entry in `COMPAT_RULES` with a
 stable `id`, a `severity`, optional `targets` and `check(ctx)`, returning issues with a file/line
 where available. `contract/device.json` and `contract/firmware.json` remain the source of the
 paths, platform IDs and install layout the profile is built from.
@@ -517,7 +526,10 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   Platform matching uses the connected device's platform, detected from the DUML handshake `id=` or the
   Android `ro.product.device`/`ro.product.name` properties; offline previews and hosts without a device fall
   back to the build target (`TG_PLATFORM`, default `contract/device.json`'s `platform`).
-  Schema 2 retains its optional `firmware` array and warning-only behavior.
+  Goggles 2 (`zv900`) is supported only on the verified build `10.00.81.84` (firmware `01.12.0000`);
+  other G2 builds are recognized and refused read-only before any device change. On G2 a schema 3
+  mod installs only when `platforms` includes `zv900` with a matching range (and defaults leave out
+  mods without it). Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
   by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
   mods are not selected by default and trigger a warning.
@@ -601,6 +613,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
   menu, or a row on a mod's page in the console), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
+  On Goggles 2 (`TG_LAYOUT_DATA`) `TG_CURRENT_DIR` names the pinned `/data/tinkerglass/current`
+  version directory; the loader, cores and apps inherit it so a switch cannot change what they load.
 
 ## A mod's own contract
 
@@ -742,8 +756,11 @@ Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length
 Hardware that has room for one user belongs to the hub (`core.hub`, a core process `tgd` runs
 with every session), not to a mod. A program uses it as a client through
 [`device/sdk/tg_hub.h`](../device/sdk/tg_hub.h) (header only; include it, link `-lm` if you
-use `tg_hub_imu_ypr`). Today there is one topic, the head IMU (`TG_HUB_TOPIC_IMU`): the MCU's
-attitude at 100 Hz as a unit quaternion, no drone needed.
+use `tg_hub_imu_ypr`). Today there is one topic, the head IMU (`TG_HUB_TOPIC_IMU`): head
+attitude at 100 Hz as a unit quaternion, no drone needed. On Goggles 3 and N3 it is the MCU
+stream; on Goggles 2 (`TG_LAYOUT_DATA`) it is decoded from the FlyCtrl GFLY log (200 Hz records
+decimated to 100 Hz) with an `fg_pm` runtime-PM hold while subscribed; `TG_HUB_E_UNAVAILABLE`
+means no readable GFLY file yet.
 
 ```c
 #include "tg_hub.h"
@@ -783,6 +800,7 @@ New providers (screen grant, buttons) come through this repository as part of
 ```sh
 pnpm tg dev build --only=my_mod      # compile, ELF dependency check, size budget
 pnpm tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
-pnpm tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 has no RAM try)
+pnpm tg dev check --target=g2 my_mod # static Goggles 2 compatibility check
+pnpm tg dev push my_mod              # RAM install on G3 (ask before running on someone's goggles; N3 and G2 have no RAM try)
 tg logs -f --mod=my_mod
 ```

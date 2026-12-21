@@ -8,11 +8,45 @@ Newest first.
 
 ### Tooling
 
-- `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK
-  ranges, N3 source rules (hard-coded paths, SELinux/kernel-memory access, `/vendor` writes,
-  data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
-  preload exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable
-  `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+- `tg dev check`: static N3, Goggles 2 and G3 compatibility checker for mods — manifest
+  platform/SDK ranges, target source rules (hard-coded paths, SELinux/kernel-memory access,
+  vendor writes, data-tree exec, USB mode, G3 symbols, G2 UI/input/core rules) and built ELF
+  artifacts (architecture, dependencies, preload exports, embedded SDK), with `--target=n3|g2|g3`,
+  `--json`, `--strict`, `--list-rules` and a reusable `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+
+### Goggles 2
+
+- Goggles 2 (`zv900`, build `10.00.81.84` / firmware `01.12.0000` only) core support on the
+  data-only backend: `tg dev build --platform=zv900` builds a `zv900` bundle whose runtime is
+  compiled with `TG_LAYOUT_DATA`; versions swap under `/data/tinkerglass/v<ver>-<id>` with
+  `/data/tinkerglass/current`, without `/vendor` writes, remounts or `boot.rc`. Other G2 builds
+  are recognized and refused read-only before any device change. `tg dev check --target=g2`
+  checks mods against the G2 profile; G2 mods declare `zv900` in `platforms` and use the
+  contract's `keys_g2` input.
+- G2 boot start uses the `/cache/upgrade_test` saved-command hook alone: the payload is gated by
+  `ro.dji.build.version`, switches the build's 32-bit `selinux_enforcing` word from 1 to 0 only
+  at the contract address, sets `dji.audio_service=0`, creates `/tmp/boot_music_play_done` and
+  `/cache/mute_sound`, and runs `TG_CURRENT_DIR=/data/tinkerglass/current
+  /data/tinkerglass/current/bin/tgd boot`. The stock UI is stopped and started with
+  `dji.glasses_service`; the modded UI runs with `runcon u:r:dji_glasses:s0`. A missing G3
+  `bootmode` node is treated as a normal boot on G2, and `TG_CURRENT_DIR` is pinned to the
+  resolved version for the loader, cores and apps.
+- Host: G2 detection, firmware from `ro.dji.build.version` through the G2 build table (all other
+  builds read-only), the G2 stock-mode root-ADB procedure for V01.05 in `tg adb` and the web app
+  (SSID exploit creates `/data/enable_uvc`, restores the network name, needs a power-cycle;
+  host-tested only), the build-scoped SELinux switch, the data backend
+  (`host/core/src/databackend.ts`), G2 touchpad/Back-button input, and CLI/web support for
+  data-only status, install/uninstall/rollback/boot/config/logs and the unsupported-build view.
+- Mods and core: `background`, `sounds`, `network`, `osd_fonts`, `template` and `crashtest`
+  declare G2 (`zv900`) support; `sounds` adds the G2 WAV `audio_play` mute path, `network` the
+  G2 Broadcom `bcmdhd`/BusyBox `udhcpd` hotspot/join path, and `background` resolves the G2
+  `ZV900` bitmap getter; `core.display`/`core.menu`/`device/lib/ui` add G2 plane/EW/input paths;
+  `core.hub` serves G2 IMU from the FlyCtrl GFLY log with an `fg_pm` runtime-PM hold (original
+  value restored, O_TRUNC write). `core.link` is not started in the G2 session (the host server
+  over ADB still uses the bundled binary).
+- Host-tested in this tree (`pnpm test`: 1501 pass, 9 skip) and NDK-built for `zv900`, `zv902`
+  and `zv300`; **not yet re-validated on G2 hardware in this tree** (the earlier G2 branch was
+  validated on a bench G2 on 2026-12-20/21).
 
 ### Goggles N3
 
