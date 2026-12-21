@@ -10,11 +10,11 @@ import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "../../cor
 import type { Pipe } from "../../core/src/link.ts";
 import { connected, platformUnsupported } from "../../core/src/selinux.ts";
 
-const ADB = process.env.ADB ?? "adb";
+const adbBin = () => process.env.ADB ?? "adb";
 
 function adb(args: string[], opts: { input?: Uint8Array; binary?: boolean; timeoutMs?: number } = {}): Promise<{ out: Buffer; err: string; code: number }> {
   return new Promise((resolve) => {
-    const p = execFile(ADB, args, { encoding: "buffer", maxBuffer: 64 << 20, timeout: opts.timeoutMs ?? 120_000 }, (e, out, err) => {
+    const p = execFile(adbBin(), args, { encoding: "buffer", maxBuffer: 64 << 20, timeout: opts.timeoutMs ?? 120_000 }, (e, out, err) => {
       const code = e ? (typeof (e as { code?: unknown }).code === "number" ? (e as { code: number }).code : -1) : 0;
       resolve({ out: out as Buffer, err: (err as Buffer).toString(), code });
     });
@@ -93,7 +93,7 @@ export function readyLine(p: ChildProcessWithoutNullStreams, line: string, timeo
 }
 
 export function adbAvailable(): boolean {
-  return spawnSync(ADB, ["version"], { encoding: "utf8" }).status === 0;
+  return spawnSync(adbBin(), ["version"], { encoding: "utf8" }).status === 0;
 }
 
 export async function adbDevices(): Promise<{ serial: string; state: string }[]> {
@@ -147,14 +147,26 @@ export class AdbDevice implements Device {
 
   /** The server runs in `adb shell -T` (kept open: its stdin ending ends the server); the frames go
    *  through `adb forward` to its abstract socket, not through adb's stdio, which Windows'
-   *  adb.exe translates as text. */
+   *  adb.exe translates as text. A Goggles 2 (Android 9 adbd) only allocates a pty: retry without
+   *  `-T` when adb reports that, as its socket still carries the frames. */
   async connectServer(cmd: string, ready: string, socket: string, timeoutMs: number): Promise<Pipe> {
     const what = "the goggles' server";
-    const shell = spawn(ADB, [...this.sel, "shell", "-T", cmd], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    const stop = () => { shell.stdin.end(); setTimeout(() => shell.kill(), 1000).unref(); };
+    const start = async (pty: boolean) => {
+      const shell = spawn(adbBin(), [...this.sel, "shell", ...(pty ? [] : ["-T"]), cmd], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      const stop = () => { shell.stdin.end(); setTimeout(() => shell.kill(), 1000).unref(); };
+      try {
+        await readyLine(shell, ready, timeoutMs, what);
+      } catch (e) { stop(); throw e; }
+      return { shell, stop };
+    };
+    let shell: ChildProcessWithoutNullStreams;
+    let stop: () => void;
     try {
-      await readyLine(shell, ready, timeoutMs, what);
-    } catch (e) { stop(); throw e; }
+      ({ shell, stop } = await start(false));
+    } catch (e) {
+      if (!/only supports allocating a pty/i.test(e instanceof Error ? e.message : String(e))) throw e;
+      ({ shell, stop } = await start(true));
+    }
     const fwd = await adb([...this.sel, "forward", "tcp:0", `localabstract:${socket}`], { timeoutMs });
     const port = Number(fwd.out.toString().trim());
     if (fwd.code !== 0 || !Number.isInteger(port) || port <= 0) {
