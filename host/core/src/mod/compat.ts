@@ -307,7 +307,6 @@ const EXEC_CALL = /\b(?:execl|execlp|execle|execv|execvp|execvpe|execve|fexecve|
 const DATA_PATH = new RegExp(`TG_PATH_KIND_(?:RUN|DATA|FILES)\\b|TG_RUN_ROOT|TG_RUN_DIR|TG_DATA_DIR|TG_MOD_DIR|${escapeRe(device.paths.data_root)}(?!\\w)`);
 const USB_MODE_SOURCE = /\/dev\/usb-ffs|\busb-ffs\b|sys\.usb\.config|TG_USB_FUNCTIONS|TG_USB_CONFIG_MODE|TG_USB_MODE_BCD/;
 const G3_SYMBOL = new RegExp(`\\b${escapeRe(G3_PLATFORM_UP)}[A-Za-z0-9_]*\\b|\\b${escapeRe(G3_PLATFORM)}[A-Za-z0-9_]*\\b`);
-const G2_HUB_SOURCE = /\btg_hub\.h\b|\btg_hub_[a-z0-9_]+\b|\bTG_HUB_[A-Z0-9_]+\b|\bTG_FILE_HUB(?:_SOCKET|_LOCK|_IMU_ON)?\b|\bhub\/hub\.(?:sock|lock)\b|\btinkerglass_hub\b/;
 const G2_LINK_SOURCE = /\bTG_FILE_LINK(?:_LOCK)?\b|\blink\/link\.lock\b|\btinkerglass_link\b/;
 const G2_UI_LAYOUT = /\bMxBindableAbstractMenu[A-Za-z0-9_]*\b|\bCoreVerticalList_OnSetNoOfItems\b|\b0x248\b|\b0x[bB]0\b/;
 const G2_INPUT = /\bomc_keys\b|\bTG_KEY_(?:BACK|OK|UP|DOWN|LEFT|RIGHT)_(?:DEV|CODE)\b|\bTG_BYPASS_KEY_CODE\b|\/dev\/input\/event/;
@@ -648,15 +647,15 @@ const RULES: CompatRule[] = [
   },
   {
     id: "g2.core-unavailable",
-    title: "Requires or uses core.hub or core.link",
-    description: "Goggles 2 has no core.link (control link); core.hub serves the GFLY IMU but not the G3 hub socket/API. A manifest requiring them is an error and source use is unverified.",
+    title: "Requires or uses core.link",
+    description: "Goggles 2 starts core.hub (it serves the GFLY IMU) but no core.link (control link); a manifest requiring core.link is an error and source use is unverified.",
     severity: "error",
     targets: ["g2"],
     check(ctx) {
       const out: CompatIssue[] = [];
       const requires = ctx.manifest.schema === 3 ? Object.keys(ctx.manifest.requires ?? {}) : ctx.manifest.requires ?? [];
       for (const dep of requires)
-        if (dep === "core.hub" || dep === "core.link")
+        if (dep === "core.link")
           out.push(issue("g2.core-unavailable", "error", `requires ${dep}, which is unavailable on Goggles 2`, {
             file: "mod.json", hint: `remove ${dep} from requires or guard the feature on Goggles 2`,
           }));
@@ -669,11 +668,6 @@ const RULES: CompatRule[] = [
         }
         return [...byFile.values()];
       };
-      for (const { hit, count } of firstPerFile(G2_HUB_SOURCE))
-        out.push(issue("g2.core-unavailable", "warning",
-          `uses the tinkerglass hub (core.hub) or its socket/API, which is unavailable on Goggles 2 (${count} reference${count === 1 ? "" : "s"} in this file)`, {
-            file: hit.source.path, line: hit.line, hint: "remove the dependency or guard hub code on Goggles 2",
-          }));
       for (const { hit, count } of firstPerFile(G2_LINK_SOURCE))
         out.push(issue("g2.core-unavailable", "warning",
           `uses the tinkerglass control link (core.link), which is unavailable on Goggles 2 (${count} reference${count === 1 ? "" : "s"} in this file)`, {

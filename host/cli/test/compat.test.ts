@@ -26,7 +26,11 @@ test("tg dev check --json reports N3 findings and supports --target=g2 and --tar
   assert.equal(report.reports.length, 1);
   assert.equal(report.reports[0].issues[0].rule, "manifest.platform-missing");
 
-  const g2 = runCli(["dev", "check", "--json", "--target=g2", "template"]);
+  const g2ok = runCli(["dev", "check", "--json", "--target=g2", "template"]);
+  assert.equal(g2ok.code, 0, g2ok.err);
+  assert.equal(JSON.parse(g2ok.out).ok, true);
+
+  const g2 = runCli(["dev", "check", "--json", "--target=g2", "aircraft_list"]);
   assert.equal(g2.code, 1, g2.err);
   const report2 = JSON.parse(g2.out);
   assert.equal(report2.ok, false);
