@@ -223,7 +223,8 @@ int tg_mod_init(const tg_host *host) {
     if (data_layout) {
         TG_LOG(H, TG_INFO, "Goggles 2: audio_play WAV path; melody sets are not available, Off mutes WAVs");
     } else if (!g_instance || !g_play_back) {
-        TG_LOG(H, TG_WARN, "DJI's buzzer API not found; buzzer sounds stay stock");
+        TG_LOG(H, TG_WARN, "DJI's buzzer API not found; all sounds stay stock");
+        return 0;   /* harmless: stock sounds, not a failed start */
     } else {
         pthread_condattr_t ca;
         pthread_condattr_init(&ca);
@@ -235,11 +236,8 @@ int tg_mod_init(const tg_host *host) {
         pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
         int r = pthread_create(&g_worker, &a, worker, NULL);
         pthread_attr_destroy(&a);
-        if (r != 0) {
-            TG_LOG(H, TG_ERROR, "no sound thread; buzzer sounds stay stock");
-        } else {
-            __atomic_store_n(&g_buzzer, 1, __ATOMIC_RELEASE);
-        }
+        if (r != 0) { TG_LOG(H, TG_ERROR, "no sound thread; all sounds stay stock"); return 0; }
+        __atomic_store_n(&g_buzzer, 1, __ATOMIC_RELEASE);
     }
 
     __atomic_store_n(&g_active, 1, __ATOMIC_RELEASE);
