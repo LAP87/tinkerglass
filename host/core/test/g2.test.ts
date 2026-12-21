@@ -85,7 +85,7 @@ class FakeG2Usb {
     return { data: new DataView(data.buffer, data.byteOffset, data.byteLength), status: "ok" } as USBInTransferResult;
   }
 
-  async open() {}
+  async open() { this.closed = false; }
   async selectConfiguration() {}
   async claimInterface(iface: number) { if (iface !== 4) throw new Error(`no interface ${iface}`); }
   async releaseInterface() {}
@@ -142,6 +142,13 @@ test("takeFrames splits glued frames, skips garbage and keeps a partial tail", (
   const bad = makePkt(0x1b, 7, 8, [1, 0x61], 0x40, 3);
   bad[bad.length - 1] ^= 0xff;
   assert.equal(takeFrames(bad).frames.length, 0);
+});
+
+test("takeFrames rejects a bad header CRC before waiting for its advertised length", () => {
+  const good = g2VersionPacket(1);
+  const { frames, rest } = takeFrames(new Uint8Array([0x55, 0xff, 0x07, 0x00, ...good]));
+  assert.equal(frames.length, 1);
+  assert.equal(rest.length, 0);
 });
 
 test("Goggles 2 V01.05 creates the marker through the network name and restores it", async () => {

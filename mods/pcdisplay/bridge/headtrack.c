@@ -111,12 +111,16 @@ void headtrack_stop(void) {
 /* `pcdisplay_bridge -Z`: the hub's stopper sends the MCU stop, unless a running hub owns the
  * stream (it stops it itself; a stop from outside would break its other clients). */
 int headtrack_stop_cli(void) {
-    char hub[256];
+    char hub[1024];
     const char *root = "";
 #ifdef TG_HOST
     root = getenv("TG_ROOT") ? getenv("TG_ROOT") : "";
 #endif
-    snprintf(hub, sizeof hub, "%s%s/%s", root, current_dir(), TG_FILE_HUB);
+    int n = snprintf(hub, sizeof hub, "%s%s/%s", root, current_dir(), TG_FILE_HUB);
+    if (n < 0 || (size_t)n >= sizeof hub) {
+        fprintf(stderr, "[tinkerglass] MCU attitude: hub path is too long\n");
+        return 1;
+    }
     unsetenv("LD_PRELOAD");   /* the hub must not load the mods meant for dji_glasses */
     execl(hub, "tinkerglass_hub", "-Z", (char *)NULL);
     fprintf(stderr, "[tinkerglass] MCU attitude: no tinkerglass hub at %s (%s); this bridge never starts the stream\n",

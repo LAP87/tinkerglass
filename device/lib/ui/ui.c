@@ -649,6 +649,9 @@ static struct {
 
 static void g2_touch_reset(void) {
     memset(g2t.s, 0, sizeof g2t.s);
+    for (int i = 0; i < G2_SLOTS; i++) {
+        g2t.s[i].sx = g2t.s[i].sy = g2t.s[i].x = g2t.s[i].y = -1;
+    }
     g2t.cur = g2t.fingers = g2t.maxf = g2t.was = 0;
     g2t.t0 = 0;
 }

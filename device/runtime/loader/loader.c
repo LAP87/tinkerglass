@@ -66,8 +66,12 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
         break;
     default: return -1;
     }
-    tgc_path(out, (size_t)outlen, abs);
-    return (int)strlen(out);
+    char real[TGC_PATH_MAX];
+    tgc_path(real, sizeof real, abs);
+    int n = (int)strlen(real);
+    if (outlen <= 0 || (size_t)n >= (size_t)outlen) return -1;
+    memcpy(out, real, (size_t)n + 1);
+    return n;
 }
 
 static int host_cfg_for(const char *mod_id, const char *mod, const char *key, char *out, int outlen) {

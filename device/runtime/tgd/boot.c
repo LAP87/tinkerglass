@@ -93,6 +93,7 @@ static const char *build_data_payload(void) {
     static const uint32_t addrs[] = TG_G2_SELINUX_ADDRS, enforce[] = TG_G2_SELINUX_ENFORCE,
                           permissive[] = TG_G2_SELINUX_PERMISSIVE;
     size_t n = 0;
+#define G2_TGD_BOOT "TG_LAYOUT=data TG_CURRENT_DIR=" TG_PATH_DATA_CURRENT " " TG_PATH_DATA_CURRENT "/" TG_FILE_TGD " boot"
     if (pay_add(g_data_payload, sizeof g_data_payload, &n,
                 "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; "
                 "B=$(/system/bin/getprop ro.dji.build.version); case \"$B\" in ") < 0) goto bad;
@@ -110,17 +111,16 @@ static const char *build_data_payload(void) {
         if (pay_add(g_data_payload, sizeof g_data_payload, &n,
                     "{ /system/bin/setprop " TG_INIT_AUDIO_SERVICE_PROPERTY " 0; "
                     "( : > " TG_PATH_BOOT_MUSIC_MARKER " ) 2>/dev/null; "
-                    "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; "
-                    "TG_LAYOUT=data TG_CURRENT_DIR=" TG_PATH_DATA_CURRENT " " TG_PATH_DATA_CURRENT "/"
-                    TG_FILE_TGD " boot; }; elif [ \"$N\" -eq %u ]; then "
+                    "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; " G2_TGD_BOOT "; } "
+                    "|| { " G2_TGD_BOOT "; }; elif [ \"$N\" -eq %u ]; then "
                     "{ /system/bin/setprop " TG_INIT_AUDIO_SERVICE_PROPERTY " 0; "
                     "( : > " TG_PATH_BOOT_MUSIC_MARKER " ) 2>/dev/null; "
-                    "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; "
-                    "TG_LAYOUT=data TG_CURRENT_DIR=" TG_PATH_DATA_CURRENT " " TG_PATH_DATA_CURRENT "/"
-                    TG_FILE_TGD " boot; }; fi;; ",
+                    "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; " G2_TGD_BOOT "; }; "
+                    "else { " G2_TGD_BOOT "; }; fi;; ",
                     (unsigned)permissive[i]) < 0)
             goto bad;
     }
+#undef G2_TGD_BOOT
     if (pay_add(g_data_payload, sizeof g_data_payload, &n, "esac; : " TG_INIT_PAYLOAD_MARKER) < 0)
         goto bad;
     return g_data_payload;

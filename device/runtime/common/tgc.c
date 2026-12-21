@@ -30,14 +30,20 @@ const char *tgc_current_dir(void) {
     static const char *dir;
     if (!dir) {
         const char *env = getenv("TG_CURRENT_DIR");
-        dir = env && *env ? env : TG_PATH_CURRENT;
+        /* The override is a device path: an absolute path no longer than a contract path.
+         * Relative or oversized values fall back to the contract's current directory. */
+        dir = env && env[0] == '/' && strlen(env) <= TG_LIMIT_MAX_PATH ? env : TG_PATH_CURRENT;
     }
     return dir;
 }
 
 char *tgc_join(char *out, size_t n, const char *dir, const char *name) {
     char tmp[TGC_PATH_MAX];
-    snprintf(tmp, sizeof tmp, "%s/%s", dir, name);
+    int len = snprintf(tmp, sizeof tmp, "%s/%s", dir, name);
+    if (len < 0 || (size_t)len >= sizeof tmp) {
+        if (n) out[0] = 0;
+        return NULL;
+    }
     return tgc_path(out, n, tmp);
 }
 

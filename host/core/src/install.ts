@@ -192,7 +192,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   for (const w of plan.warnings) log(`warning: ${w}`);
   requirePermissive(dev);
   await opts.preflight?.();
-  const legacy = opts.replaceNatartos && opts.firmware.installLayout !== "data" ? await detectLegacy(dev) : null;
+  const legacy = opts.replaceNatartos && (dev.firmware ?? opts.firmware).installLayout !== "data" ? await detectLegacy(dev) : null;
   // natartos never starts by itself (no init script); a running one was started from a shell
   if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
   const before = await status(dev);

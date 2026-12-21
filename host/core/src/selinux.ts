@@ -49,6 +49,8 @@ export async function g2SelinuxSwitch(dev: Device, fw: FirmwareInfo): Promise<Se
 
 /** The one sentence for a model or build this build does not support, before any device change. */
 export const platformUnsupported = (fw: FirmwareInfo): string => {
+  if (!fw.platform)
+    return "the goggles' model could not be read; this build cannot identify a supported runtime; nothing was changed on the goggles.";
   if (fw.platform === g2Root.platform)
     return fw.build
       ? `${fw.platformName} build ${fw.build} has no verified data-only runtime or SELinux switch in this build; ` +

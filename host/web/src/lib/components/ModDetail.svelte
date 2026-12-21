@@ -34,8 +34,13 @@
   const homepage = $derived(safeModLink(manifest?.links?.homepage));
   const issues = $derived(safeModLink(manifest?.links?.issues));
 
+  const platform = $derived(app.fw?.platform ?? device.platform);
+  const firmware = $derived(app.fw?.version ?? "");
+
   $effect(() => {
     const current = target;
+    const fwPlatform = platform;
+    const fwVersion = firmware;
     void retry;
     let active = true;
     loading = true;
@@ -43,8 +48,8 @@
     detail = null;
     untrack(() => loadModDetails(current, {
       locals: localMods,
-      platform: app.fw?.platform ?? device.platform,
-      firmware: app.fw?.version ?? "",
+      platform: fwPlatform,
+      firmware: fwVersion,
       listKnownMods,
       loadBundle: () => app.loadBundle(),
       installedSnapshot: () => app.installedSnapshot(),

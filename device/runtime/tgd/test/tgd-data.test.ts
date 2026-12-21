@@ -2,7 +2,7 @@
 // /data/tinkerglass, no /vendor, the G2 boot payload and SELinux switch, sessions pinned to
 // TG_CURRENT_DIR and uninstall keeping the shared data tree.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FAKE_LINK, fakeMem } from "./hostbuild.ts";
 import {
@@ -108,6 +108,27 @@ describe("data layout", () => {
     assert.ok(!existsSync(dataPath(r, "")));
   });
 
+  test("uninstall --purge keeps a busy version and removes the rest of the data tree", () => {
+    const r = g2Root();
+    assert.equal(tgd(r, "commit", stage(r, { rc: false })).ok, true);
+    const v = currentLink(r);
+    writeFileSync(dataPath(r, "config/keep"), "c\n");
+    writeFileSync(dataPath(r, "data/keep"), "d\n");
+    writeFileSync(dataPath(r, "state/keep"), "s\n");
+    writeFileSync(dataPath(r, "log/keep"), "l\n");
+    const fd = openSync(dataPath(r, `${v}/index`), "r");
+    try {
+      const res = tgd(r, "uninstall", "--purge");
+      assert.equal(res.ok, true);
+      assert.equal(res.left, 1);
+      assert.ok(existsSync(dataPath(r, v)), "busy version stays");
+      for (const gone of ["config", "data", "state", "log"])
+        assert.ok(!existsSync(dataPath(r, gone)), `${gone} purged`);
+    } finally { closeSync(fd); }
+    assert.equal(tgd(r, "uninstall", "--purge").left, 0);
+    assert.ok(!existsSync(dataPath(r, "")), "idle purge removes the shared root");
+  });
+
   test("usb is off in the data layout and switch commands fail without touching boot.rc", () => {
     const r = g2Root();
     assert.equal(tgd(r, "commit", stage(r)).ok, true);
@@ -135,6 +156,8 @@ describe("data layout", () => {
     assert.ok(block.includes("10.00.81.84\\|*"), "accepts build|*");
     assert.match(block, /\/sbin\/busybox devmem 0x12c85b4 32/);
     assert.match(block, /TG_LAYOUT=data TG_CURRENT_DIR=\/data\/tinkerglass\/current \/data\/tinkerglass\/current\/bin\/tgd boot/);
+    assert.ok(block.includes("} || { TG_LAYOUT=data TG_CURRENT_DIR=/data/tinkerglass/current /data/tinkerglass/current/bin/tgd boot; }; elif"));
+    assert.ok(block.includes("else { TG_LAYOUT=data TG_CURRENT_DIR=/data/tinkerglass/current /data/tinkerglass/current/bin/tgd boot; }; fi"));
     assert.match(block, /: upgrade_test$/);
     assert.doesNotMatch(block, /ctl\.loadrc|\/vendor\//);
     assert.match(tag, new RegExp(`upgrade_tag:client_saved_cmd_size\\nvalue:0x${Buffer.byteLength(block).toString(16)}\\n`));

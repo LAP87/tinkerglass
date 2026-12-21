@@ -29,6 +29,8 @@ export interface TgdStatus {
   ram: boolean;
   /** first problem in the directory tree (read-only check), null when fine */
   tree: string | null;
+  /** the installation layout (absent from older tgd versions) */
+  layout?: "vendor" | "data";
   /** tinkerglass USB mode (own control 0, control 1 and video interfaces; ADB without DUML):
    * enabled = the setting, applied at boot start; active = the goggles are in it now;
    * restart = init still has a boot.rc from before this USB layout (an update without a

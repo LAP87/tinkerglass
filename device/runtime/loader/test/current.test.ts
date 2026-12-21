@@ -48,6 +48,18 @@ test("unset or empty TG_CURRENT_DIR uses the contract's current path", () => {
   }
 });
 
+test("a relative or oversized TG_CURRENT_DIR falls back to the contract path", () => {
+  const root = mkdtempSync(join(TMP, "root-"));
+  const base = join(root, device.paths.current);
+  mkdirSync(base, { recursive: true });
+  writeFileSync(join(base, "settings"), schema("base"));
+  for (const value of ["relative/current", "/" + "x".repeat(300)]) {
+    const out = run(root, { ...process.env, TG_CURRENT_DIR: value });
+    assert.equal(out.current, device.paths.current);
+    assert.equal(out.value, "base");
+  }
+});
+
 test("TG_CURRENT_DIR moves the loader's file paths and the config schema lookup", () => {
   const root = mkdtempSync(join(TMP, "root-"));
   const current = "/data/tinkerglass/current";

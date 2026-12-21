@@ -120,7 +120,7 @@ static int g2_fg_pm_hold(char *orig, size_t origsz) {
     long n = tgc_read(p, orig, (size_t)origsz);
     if (n <= 0) orig[0] = 0;
     else orig[n >= (long)origsz ? origsz - 1 : (size_t)n] = 0;
-    int fd = open(p, O_WRONLY | O_CLOEXEC);
+    int fd = open(p, O_WRONLY | O_TRUNC | O_CLOEXEC);
     if (fd < 0) return -1;
     ssize_t w = write(fd, "on\n", 3);
     close(fd);
@@ -137,7 +137,7 @@ static void g2_fg_pm_release(const char *orig) {
     if (nl) *nl = 0;
     if (!tmp[0]) snprintf(tmp, sizeof tmp, "auto");
     int len = snprintf(buf, sizeof buf, "%s\n", tmp);
-    int fd = open(p, O_WRONLY | O_CLOEXEC);
+    int fd = open(p, O_WRONLY | O_TRUNC | O_CLOEXEC);
     if (fd < 0) return;
     ssize_t w = write(fd, buf, (size_t)len);
     close(fd);

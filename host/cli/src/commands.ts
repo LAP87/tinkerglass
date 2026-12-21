@@ -101,7 +101,9 @@ function describe(s: TgdStatus | null): string {
     `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
       `${s.ram && s.armed ? " (from the /vendor install; the temporary install has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (temporary install: a restart brings back what is on /vendor)" : ""}`,
-    s.vendor_ro === null ? "install: data-only under /data/tinkerglass (no /vendor writes)" : `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
+    s.layout === "data" ? "install: data-only under /data/tinkerglass (no /vendor writes)"
+      : s.vendor_ro === null ? "/vendor: mount state unknown"
+        : `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
   if (s.usb) lines.push(`USB mode: ${s.usb.enabled ? "on" : "off"} at boot start, ${s.usb.active ? "active now" : "not active now"}${s.usb.restart ? " (restart the goggles once: an older boot.rc is loaded)" : ""}`);
   if (s.tree && !stateUnreadable(s)) lines.push(`directories: ${s.tree} (repaired at the next start)`);

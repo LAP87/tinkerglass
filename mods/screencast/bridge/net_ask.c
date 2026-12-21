@@ -75,15 +75,20 @@ static const char *current_dir(void) {
 static pid_t spawn_status(int pfd[2]) {
     const char *override = getenv("TG_NETWORK_BIN");
     const char *dir = current_dir();
-    char path[512];
-    if (override && *override) snprintf(path, sizeof path, "%s", override);
-    else snprintf(path, sizeof path, "%s/%s", dir, TG_NETWORK_BIN);
+    char generated[512];
+    const char *path;
+    if (override && *override) path = override;
+    else {
+        int n = snprintf(generated, sizeof generated, "%s/%s", dir, TG_NETWORK_BIN);
+        if (n < 0 || (size_t)n >= sizeof generated) return -1;
+        path = generated;
+    }
     char **env = child_env();
     if (!env || pipe2(pfd, O_CLOEXEC) < 0) {
         free(env);
         return -1;
     }
-    char *argv[] = { path, "status", NULL };
+    char *argv[] = { (char *)path, "status", NULL };
     /* A stop that reached the child before execve would run the caller's handler there and be lost: the
      * child starts with the stop signals at their defaults, and a pending one then ends it before it runs. */
     sigset_t stops, old, none;

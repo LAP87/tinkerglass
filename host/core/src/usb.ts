@@ -166,7 +166,19 @@ class FrameReader {
     });
   }
 
-  send(packet: Uint8Array) { return this.d.transferOut(this.pipe.epOut, packet as BufferSource); }
+  timedOut = false;
+
+  send(packet: Uint8Array, timeoutMs: number) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        this.timedOut = true;
+        reject(new Error("USB write timed out"));
+      }, timeoutMs);
+    });
+    return Promise.race([this.d.transferOut(this.pipe.epOut, packet as BufferSource), timeout])
+      .finally(() => clearTimeout(timer));
+  }
 
   stop() {
     if (this.stopped) return;
@@ -186,7 +198,7 @@ export async function enableG2InStock(d: USBDevice, pipe: Pipe, opts: Pick<Enabl
   const pause = opts.pause ?? sleep;
   const reader = new FrameReader(d, pipe);
   const ask = async (packet: Uint8Array, target: number, cmdSet: number, cmdId: number, seq: number, timeoutMs: number) => {
-    await reader.send(packet);
+    await reader.send(packet, Math.max(g2Root.window_ms, timeoutMs));
     return reader.waitFor((f) => isG2Reply(f, cmdSet, cmdId, seq, target), timeoutMs);
   };
   try {
@@ -232,6 +244,11 @@ export async function enableG2InStock(d: USBDevice, pipe: Pipe, opts: Pick<Enabl
       }
     } catch (e) {
       failure = e instanceof Error ? e : new Error(String(e));
+    }
+    if (wrote && reader.timedOut) {
+      const stuck = new Error("the USB write timed out; the network name could not be restored safely — check it on the goggles");
+      if (failure) throw new Error(`${failure.message}; ${stuck.message}`);
+      throw stuck;
     }
     if (wrote) {
       try {
@@ -318,6 +335,10 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
       throw new UsbClaimError(claimErr);
     }
     log("not a Goggles 3 handshake; probing Goggles 2 in stock mode…");
+    // Release and reopen the device so a pending handshake read cannot consume the G2 reply.
+    try { await d.close(); } catch { /* ignore */ }
+    await d.open();
+    if (d.configuration === null) await d.selectConfiguration(1);
     for (const pipe of resolvePipes(d, probe.ports)) {
       try { await d.claimInterface(pipe.iface); } catch (e) {
         claimErr ??= e instanceof Error ? e.message : String(e);

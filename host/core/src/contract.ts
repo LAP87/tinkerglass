@@ -54,12 +54,12 @@ export function platformInfo(id: string): PlatformInfo | null {
   return entry ? { id, name: entry.name, product: entry.product, supported: id === device.platform } : null;
 }
 
-/** The goggles' model from ro.product.device. An empty value keeps this build's target (older
- *  transports and mocks may not report it); any other value is never assumed to be the target. */
+/** The goggles' model from ro.product.device. A missing value is an unknown, unsupported model:
+ *  it must never fall back to this build's target and enable target-only operations. */
 export function platformFromProduct(product: string): PlatformInfo {
   const raw = product.trim();
   const key = raw.toLowerCase();
-  if (!key) return platformInfo(device.platform)!;
+  if (!key) return { id: "", name: "Unknown goggles", product: "", supported: false };
   for (const [id, entry] of Object.entries(platformEntries))
     if (entry.product.toLowerCase() === key) return platformInfo(id)!;
   return { id: raw, name: "Unknown goggles", product: raw, supported: false };

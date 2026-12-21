@@ -764,8 +764,17 @@ int cmd_uninstall(int purge) {
     }
     if (purge) {
         char p[TGC_PATH_MAX];
-        tgc_path(p, sizeof p, TG_PATH_DATA_ROOT);
-        tgc_rm_rf(p);
+        if (!data || !left) {
+            tgc_path(p, sizeof p, TG_PATH_DATA_ROOT);
+            tgc_rm_rf(p);
+        } else {
+            /* keep the busy version directories (and the root holding them); purge the rest */
+            static const char *const purge_paths[] = { TG_PATH_CONFIG, TG_PATH_DATA, TG_PATH_STATE, TG_PATH_LOG };
+            for (size_t i = 0; i < sizeof purge_paths / sizeof purge_paths[0]; i++) {
+                tgc_path(p, sizeof p, purge_paths[i]);
+                tgc_rm_rf(p);
+            }
+        }
         tgc_path(p, sizeof p, TG_PATH_LEGACY_DATA_ROOT);
         tgc_rm_rf(p);
     } else {

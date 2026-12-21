@@ -83,7 +83,7 @@ static new_obj_fn g_new_obj;
 static void *g_vmt_res_bmp;
 
 typedef struct {
-    char id[64], label[64], subtitle[96], icon[256], run[256];
+    char id[64], label[64], subtitle[96], icon[TGC_PATH_MAX], run[TGC_PATH_MAX];
     char args[MAX_ARGS][64];
     int nargs, hidden;
     char mod[64];
@@ -126,7 +126,11 @@ static int api_add(const tg_menu_item *it) {
     if (!s) return -1;
     snprintf(s->label, sizeof s->label, "%s", it->label);
     snprintf(s->subtitle, sizeof s->subtitle, "%s", it->subtitle ? it->subtitle : "");
-    snprintf(s->icon, sizeof s->icon, "%s", it->icon_path ? it->icon_path : "");
+    if (it->icon_path && snprintf(s->icon, sizeof s->icon, "%s", it->icon_path) >= (int)sizeof s->icon) {
+        TG_LOG(H, TG_WARN, "menu: icon path too long, %s skipped", it->id);
+        return -1;
+    }
+    if (!it->icon_path) s->icon[0] = 0;
     s->run[0] = 0;
     s->hidden = 0;
     s->on_select = it->on_select;
@@ -163,8 +167,12 @@ static int add_menu_line(char *line) {
     s->priority = atoi(field[1]);
     snprintf(s->label, sizeof s->label, "%s", field[2]);
     snprintf(s->subtitle, sizeof s->subtitle, "%s", field[3]);
-    if (field[4][0]) snprintf(s->icon, sizeof s->icon, "%s/%s", tgc_current_dir(), field[4]);
-    snprintf(s->run, sizeof s->run, "%s/%s", tgc_current_dir(), field[5]);
+    int iw = field[4][0] ? snprintf(s->icon, sizeof s->icon, "%s/%s", tgc_current_dir(), field[4]) : 0;
+    int rw = snprintf(s->run, sizeof s->run, "%s/%s", tgc_current_dir(), field[5]);
+    if ((size_t)iw >= sizeof s->icon || (size_t)rw >= sizeof s->run) {
+        TG_LOG(H, TG_WARN, "menu: entry path too long, %s skipped", field[0]);
+        return 0;
+    }
     /* mod id: the part of the entry id before the last '.' */
     snprintf(s->mod, sizeof s->mod, "%s", field[0]);
     char *dot = strrchr(s->mod, '.');

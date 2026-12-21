@@ -84,9 +84,11 @@ export function takeFrames(input: Uint8Array): { frames: DumlFrame[]; rest: Uint
     const len = input[pos + 1] | ((input[pos + 2] & 0x03) << 8);
     const version = (input[pos + 2] >> 2) & 0x3f;
     if (version !== 1 || len < FRAME_MIN || len > FRAME_MAX) { pos++; continue; }
+    // Validate the header CRC as soon as its four bytes are here, before waiting for the
+    // advertised length (a corrupted length must not swallow a valid following frame).
+    if (pos + 4 <= input.length && crc8(input.subarray(pos, pos + 3)) !== input[pos + 3]) { pos++; continue; }
     if (pos + len > input.length) break;
     const frame = input.subarray(pos, pos + len);
-    if (crc8(frame.subarray(0, 3)) !== frame[3]) { pos++; continue; }
     const want = frame[len - 2] | (frame[len - 1] << 8);
     if (crc16(frame.subarray(0, len - 2)) !== want) { pos++; continue; }
     frames.push({

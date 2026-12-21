@@ -201,6 +201,7 @@ static int cmd_status(void) {
         kv_str("index_error", err, &first);
     }
     kv_str("tree", terr[0] ? terr : NULL, &first);
+    printf(",\"layout\":\"%s\"", tgd_layout_data() ? "data" : "vendor");
     printf(",\"ram\":%s", tgd_is_ram() ? "true" : "false");
 
     /* other version dirs (a previous one waits for finalize/rollback) */

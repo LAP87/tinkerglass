@@ -353,6 +353,10 @@ class App {
     try {
       await this.openLink(this.usb);
       this.status = await this.g!.status();
+      if (this.status?.build?.current) {
+        const version = firmwareFromBuild(this.status.build.current);
+        if (version) this.setFw(firmwareInfo(version));
+      }
     } catch (e) {
       this.log(`control link: ${e instanceof Error ? e.message : String(e)}; retrying while the page is open`);
       if (this.status) this.status = { ...this.status, session: { running: false, info: null, health: null } };
@@ -439,7 +443,10 @@ class App {
     }
     connection.connected = true;
     this.startHealth();
-    if (!this.fw?.version && this.status?.build.current) this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current)));
+    if (this.status?.build?.current) {
+      const version = firmwareFromBuild(this.status.build.current);
+      if (version) this.setFw(firmwareInfo(version));
+    }
     await this.loadBundle();
     this.screen = this.status?.installed ? "overview" : "install";
     return true;
@@ -471,7 +478,7 @@ class App {
       return;
     }
     this.startHealth();
-    if (!this.fw?.version) this.setFw(dev.firmware ?? null);
+    this.setFw(dev.firmware ?? null);
     this.status = await this.g.status();
     // independent reads, at once (one ADB connection carries several shells)
     const [legacy] = await Promise.all([detectLegacy(dev), this.loadBundle()]);
@@ -584,6 +591,12 @@ class App {
           await this.openLink(d);
           connection.connected = true;
           this.status = await this.g!.status();
+          if (this.status?.build?.current) {
+            const version = firmwareFromBuild(this.status.build.current);
+            if (version) this.setFw(firmwareInfo(version));
+          }
+          if (this.screen === "unsupported") await this.loadBundle();
+          this.screen = this.status?.installed ? "overview" : "install";
           this.lost = false;
           this.healthFails = 0;
           this.log("the control link is back");
@@ -605,7 +618,13 @@ class App {
         this.screen = "unsupported";
         return;
       }
+      this.setFw(this.dev!.firmware ?? null);
       this.status = await new AdbGoggles(this.dev!).status();
+      if (this.screen === "unsupported") {
+        const [legacy] = await Promise.all([detectLegacy(this.dev!), this.loadBundle()]);
+        this.legacy = legacy;
+      }
+      this.screen = this.status?.installed ? "overview" : "install";
       this.lost = false;
       this.healthFails = 0;
       this.log("reconnected over ADB");
