@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { FirmwareInfo } from "../../core/src/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "../../core/src/device.ts";
 import type { Pipe } from "../../core/src/link.ts";
-import { connected } from "../../core/src/selinux.ts";
+import { connected, platformUnsupported } from "../../core/src/selinux.ts";
 
 const ADB = process.env.ADB ?? "adb";
 
@@ -195,5 +195,7 @@ export async function connectDevice(serial?: string, platformHint?: string): Pro
   if (!want && devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
   const dev = new AdbDevice(want ?? devs[0].serial);
   await connected(dev, platformHint);
+  if (dev.firmware && !dev.firmware.platformSupported)
+    process.stderr.write(`warning: ${platformUnsupported(dev.firmware)}\n`);
   return dev;
 }
