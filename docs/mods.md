@@ -503,12 +503,12 @@ Errors fail the check; warnings fail only with `--strict`:
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
 | `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
-| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*` or the SDK `usbvideo` library (tinkerglass USB mode is unavailable on N3) |
+| `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3) |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
 | `g2.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor`, `/system` or boot files (`boot.rc`, `ctl.loadrc`) |
 | `g2.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `selinux_state`/`selinux_enforcing`, `/dev/mem`, `devmem`, `runcon` or `setcon` (the G2 runtime owns the single switch and UI `runcon`) |
 | `g2.boot-trigger` | error | `/cache/upgrade_test`, its marker/cache block, `boot.rc`/`TG_PATH_BOOT_RC`/`TG_FILE_BOOT_RC`, `ctl.loadrc`; also the G3/N3-only `dji.tinkerglass.boot` property (unused on G2) |
-| `g2.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*`, the SDK `usbvideo` library or `/dev/usb-ffs` in artifacts (G2 has no USB mode/control-link endpoints) |
+| `g2.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*` or `/dev/usb-ffs` in artifacts (G2 has no USB mode/control-link endpoints) |
 | `g2.g3-symbol` | warning | `ZV902`/`zv902` names and `ZV902` artifact strings that may not exist on Goggles 2 (`zv900`) |
 | `g2.core-unavailable` | error for manifest `core.link`, warning for `core.hub` and source references | `requires` on `core.hub`/`core.link`; source use of `tg_hub.h`, the hub socket/API or control-link files. `core.hub` is present on G2 but its IMU provider reports unavailable; `core.link` is not started in the data layout |
 | `g2.ui-layout` | warning | G3 EW/UI assumptions: `MxBindableAbstractMenu*`, `CoreVerticalList_OnSetNoOfItems`, fixed `0x248`/`0xb0` offsets and sizes (byte tables containing `0xb0` as data are ignored) |
