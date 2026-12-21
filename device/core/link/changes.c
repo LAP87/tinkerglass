@@ -34,6 +34,11 @@ static void child_exec(char *const argv[], int domain) {
     signal(SIGPIPE, SIG_IGN);
     setsid();
 #ifndef TG_HOST
+#ifdef TG_LAYOUT_DATA
+    /* Goggles 2 has no dji_services domain for the host run: tgd runs from the ADB shell
+     * and spawns the modded UI in dji_glasses itself (session.c). */
+    (void)domain;
+#else
     if (domain) {
         int fd = open("/proc/self/attr/exec", O_WRONLY | O_CLOEXEC);
         if (fd < 0 || write(fd, TG_INIT_SESSION_DOMAIN, strlen(TG_INIT_SESSION_DOMAIN)) < 0) {
@@ -42,6 +47,7 @@ static void child_exec(char *const argv[], int domain) {
         }
         close(fd);
     }
+#endif
 #else
     (void)domain;
 #endif
