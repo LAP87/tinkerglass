@@ -491,8 +491,8 @@ file/line where available. `contract/device.json` and `contract/firmware.json` r
 of the paths, platform IDs and install layout the profile is built from.
 
 Porting a G3/N3 mod to Goggles 2: declare `"zv900": "1.12.0"` (exact) and build/check it with
-`tg dev check --target=g2`; resolve files through `h->path()` / the `TG_*` env (`TG_CURRENT_DIR`,
-`TG_LAYOUT=data`), never literal `/vendor/tinkerglass` or `/data/tinkerglass`; guard or drop
+`tg dev check --target=g2`; resolve files through `h->path()` / the `TG_*` env (`TG_CURRENT_DIR`),
+never literal `/vendor/tinkerglass` or `/data/tinkerglass`; guard or drop
 `core.link`/stream code (G2 has no USB mode or control link); `core.hub` and `TG_HUB_TOPIC_IMU`
 are available through GFLY; use the UI SDK/`keys_g2` instead of raw evdev/G3 keys; omit G3-only
 Real View/`double_tap` behavior; and leave the G2 runtime-owned properties, boot trigger and
@@ -507,7 +507,7 @@ Errors fail the check; warnings fail only with `--strict`:
 | `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3, `zv900` on Goggles 2) |
 | `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
 | `g2.range-unverified` | warning | `platforms.zv900` is not the exact verified `1.12.0` (wildcards and ranges warn) |
-| `source.hardcoded-path` | error on N3 and Goggles 2, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` (and `$TG_CURRENT_DIR` on G2) or `tgc_file_path()`/`tgc_exec_path()` |
+| `source.hardcoded-path` | error on N3 and Goggles 2, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` (and `$TG_CURRENT_DIR` on G2) |
 | `n3.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 keeps SELinux enforcing) |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |

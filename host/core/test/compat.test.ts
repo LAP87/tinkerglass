@@ -423,6 +423,19 @@ test("G2 source rules catch data-layout hazards, strip comments and skip tests",
   }
 });
 
+test("G2 byte-table detection stays linear on long whitespace", () => {
+  const d = mkdtempSync(join(tmpdir(), "tg-compat-g2-bytes-"));
+  try {
+    writeFileSync(join(d, "mod.json"), JSON.stringify(baseManifest({ platforms: { zv900: "1.12.0" } })));
+    writeFileSync(join(d, "main.c"), `void f(void) {\n  int offset = 0xb0${" ".repeat(5000)}x;\n  static const unsigned char table[] = {\n    0x00, 0xb0 };\n}\n`);
+    const r = checkModDir(d, { target: "g2" });
+    assert.equal(byRule(r, "g2.ui-layout").length, 1, JSON.stringify(r.issues));
+    assert.match(byRule(r, "g2.ui-layout")[0].message, /0xb0/);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test("stripComments keeps line numbers and string literals", () => {
   const text = "a // /dev/mem\nb /* setenforce\n/dev/mem */ c \"setenforce\"\n";
   const out = stripComments(text);
