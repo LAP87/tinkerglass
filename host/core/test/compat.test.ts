@@ -184,7 +184,7 @@ test("N3, G2 and G3 compatibility profiles come from the contract", () => {
   assert.equal(g2.dataRoot, "/data/tinkerglass");
   assert.equal(g2.ram, false);
   assert.equal(g2.usbMode, false);
-  assert.equal(g2.bootStart, true);
+  assert.equal(g2.bootStart, false);
   assert.equal(getCompatProfile("g2", "01.12.0000").firmware, "01.12.0000");
   const g3 = getCompatProfile("g3");
   assert.equal(g3.platform, "zv902");
@@ -378,6 +378,11 @@ test("G2 source rules catch data-layout hazards, strip comments and skip tests",
       "  unsigned char table2[] = {",
       "    0x44, 0xfc, 0xb0, 0x80, 0x00,",
       "  };",
+      "  static const unsigned char table3[] = {",
+      "    0x00, 0xb0 };",
+      "  creat(\"/vendor/creat.bin\", 0644);",
+      "  const char *usb2 = \"TG_USB_MODE_GUID\";",
+      "  tg_hub_init(); tg_hub_subscribe();",
       "}",
     ].join("\n"));
     writeFileSync(join(dir, "test/ignored.c"), "void g(void) { open(\"/dev/mem\", 0); open(\"/vendor/tinkerglass/x\", 0); setenforce(0); }\n");
@@ -387,14 +392,14 @@ test("G2 source rules catch data-layout hazards, strip comments and skip tests",
     assert.equal(count("source.hardcoded-path"), 2);
     assert.ok(byRule(r, "source.hardcoded-path").every((i) => i.severity === "error" && /Goggles 2/.test(i.message)));
     assert.match(byRule(r, "source.hardcoded-path")[0].hint ?? "", /TG_CURRENT_DIR/);
-    assert.equal(count("g2.vendor-write"), 2);
+    assert.equal(count("g2.vendor-write"), 3);
     assert.equal(count("g2.selinux-bypass"), 3);
     assert.equal(count("g2.boot-trigger"), 3);
-    assert.equal(count("g2.usb-mode"), 1);
+    assert.equal(count("g2.usb-mode"), 2);
     assert.equal(count("g2.g3-symbol"), 1);
     assert.equal(count("g2.core-unavailable"), 2);
     assert.ok(byRule(r, "g2.core-unavailable").every((i) => i.severity === "warning"));
-    assert.ok(byRule(r, "g2.core-unavailable").some((i) => /core\.hub is present on Goggles 2.*IMU provider reports unavailable.*2 references in this file/.test(i.message)));
+    assert.ok(byRule(r, "g2.core-unavailable").some((i) => /core\.hub is present on Goggles 2.*IMU provider reports unavailable.*4 references in this file/.test(i.message)));
     assert.equal(count("g2.ui-layout"), 6, "byte tables containing 0xb0 are ignored, but executable offsets and C integer suffixes are not");
     assert.equal(count("g2.input"), 3);
     assert.equal(count("g2.boot-owned"), 4);
@@ -531,7 +536,7 @@ test("repo optional mods report the expected N3 and G2 findings", () => {
   assert.ok(byRule(templateG2, "manifest.platform-missing").some((i) => /no "zv900" entry/.test(i.message)));
 
   for (const dir of discoverModDirs(REPO)) {
-    const rel = relative(REPO, dir);
+    const rel = relative(REPO, dir).split("\\").join("/");
     if (!rel.startsWith("mods/")) continue;
     const raw = JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { platforms?: Record<string, string> };
     const range = raw.platforms?.zv900;

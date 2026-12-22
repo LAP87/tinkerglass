@@ -89,8 +89,8 @@
         "01.12.0000": {
           "status": "untested",
           "build": "10.00.81.84",
-          "boot_start": true,
-          "boot_start_note": "runtime implementation is deferred; the G2 data-only runtime start path uses the build-gated SELinux switch and the stock /cache/upgrade_test saved-command hook to start from /data/tinkerglass/current; boot start stays off until `tg boot on`."
+          "boot_start": false,
+          "boot_start_note": "runtime implementation is deferred; this build only has the static Goggles 2 compatibility profile and cannot arm the data-only boot hook yet."
         }
       }
     }
