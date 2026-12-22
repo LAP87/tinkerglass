@@ -226,7 +226,7 @@ test("manifest rules gate the target platform, firmware range and SDK", () => {
   assert.equal(g3.ok, true, JSON.stringify(g3.issues));
 });
 
-test("G2 manifest rules require exact zv900 firmware and reject core.hub/core.link", () => {
+test("G2 manifest rules require exact zv900 firmware and reject core.link (core.hub is available via GFLY)", () => {
   const good = checkManifest(baseManifest({ platforms: { zv900: "1.12.0" } }), { target: "g2" });
   assert.equal(good.ok, true, JSON.stringify(good.issues));
   assert.deepEqual(good.issues, []);
@@ -254,10 +254,7 @@ test("G2 manifest rules require exact zv900 firmware and reject core.hub/core.li
 
   const hub = checkManifest(baseManifest({ platforms: { zv900: "1.12.0" }, requires: { "core.hub": "^1.0.0" } }), { target: "g2" });
   assert.equal(hub.ok, true, JSON.stringify(hub.issues));
-  assert.equal(hub.summary.warnings, 1);
-  const hubIssue = byRule(hub, "g2.core-unavailable")[0];
-  assert.equal(hubIssue.severity, "warning");
-  assert.match(hubIssue.message, /core\.hub is present on Goggles 2.*IMU provider reports unavailable/);
+  assert.deepEqual(hub.issues, []);
 
   const link = checkManifest(baseManifest({ platforms: { zv900: "1.12.0" }, requires: { "core.link": "^1.0.0" } }), { target: "g2" });
   assert.equal(link.ok, false);
@@ -382,6 +379,8 @@ test("G2 source rules catch data-layout hazards, strip comments and skip tests",
       "    0x00, 0xb0 };",
       "  creat(\"/vendor/creat.bin\", 0644);",
       "  const char *usb2 = \"TG_USB_MODE_GUID\";",
+      "  const char *dt = \"double_tap\";",
+      "  const char *stream = \"TG_FILE_STREAM_SOCKET\";",
       "  tg_hub_init(); tg_hub_subscribe();",
       "}",
     ].join("\n"));
@@ -397,9 +396,12 @@ test("G2 source rules catch data-layout hazards, strip comments and skip tests",
     assert.equal(count("g2.boot-trigger"), 3);
     assert.equal(count("g2.usb-mode"), 2);
     assert.equal(count("g2.g3-symbol"), 1);
-    assert.equal(count("g2.core-unavailable"), 2);
+    assert.equal(count("g2.core-unavailable"), 1);
     assert.ok(byRule(r, "g2.core-unavailable").every((i) => i.severity === "warning"));
-    assert.ok(byRule(r, "g2.core-unavailable").some((i) => /core\.hub is present on Goggles 2.*IMU provider reports unavailable.*4 references in this file/.test(i.message)));
+    assert.ok(byRule(r, "g2.core-unavailable").some((i) => /control link.*2 references in this file/.test(i.message)));
+    assert.ok(!r.issues.some((i) => /core\.hub/.test(i.message)), "core.hub is available on G2 via GFLY");
+    assert.equal(count("g2.realview"), 1);
+    assert.match(byRule(r, "g2.realview")[0].message, /double_tap/);
     assert.equal(count("g2.ui-layout"), 6, "byte tables containing 0xb0 are ignored, but executable offsets and C integer suffixes are not");
     assert.equal(count("g2.input"), 3);
     assert.equal(count("g2.boot-owned"), 4);
@@ -498,6 +500,11 @@ test("G2 manifest and built release checks catch USB, G3 symbols and preload haz
   assert.equal(r.ok, false);
   assert.ok(byRule(r, "g2.usb-mode").some((i) => i.file === "mods/demo/demo.so" && i.severity === "error"));
   assert.ok(byRule(r, "g2.g3-symbol").some((i) => i.file === "mods/demo/demo.so" && i.severity === "warning"));
+
+  const pathy = checkManifest(manifest, { target: "g2", artifacts: [demoPreload(preloadElf({ badPath: "/vendor/tinkerglass/current/x", stream: "stream.sock" }))] });
+  assert.equal(pathy.ok, false);
+  assert.ok(byRule(pathy, "g2.artifact-paths").some((i) => i.severity === "error" && /\/vendor\/tinkerglass/.test(i.message)));
+  assert.ok(byRule(pathy, "g2.artifact-paths").some((i) => i.severity === "warning" && /stream\.sock/.test(i.message)));
 
   const missingExport = checkManifest(manifest, { target: "g2", artifacts: [demoPreload(makeElf({ exports: { tg_mod_init: null } }))] });
   assert.equal(missingExport.ok, false);

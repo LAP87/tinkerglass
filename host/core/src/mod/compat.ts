@@ -311,10 +311,18 @@ const EXEC_CALL = /\b(?:execl|execlp|execle|execv|execvp|execvpe|execve|fexecve|
 const DATA_PATH = new RegExp(`TG_PATH_KIND_(?:RUN|DATA|FILES)\\b|TG_RUN_ROOT|TG_RUN_DIR|TG_DATA_DIR|TG_MOD_DIR|${escapeRe(device.paths.data_root)}(?!\\w)`);
 const USB_MODE_SOURCE = /\/dev\/usb-ffs|\busb-ffs\b|sys\.usb\.config|\bTG_USB_[A-Z0-9_]+\b/;
 const G3_SYMBOL = new RegExp(`\\b${escapeRe(G3_PLATFORM_UP)}[A-Za-z0-9_]*\\b|\\b${escapeRe(G3_PLATFORM)}[A-Za-z0-9_]*\\b`);
-const G2_HUB_SOURCE = /\btg_hub\.h\b|\btg_hub_[a-z0-9_]+\b|\bTG_HUB_[A-Z0-9_]+\b|\bTG_FILE_HUB(?:_SOCKET|_LOCK|_IMU_ON)?\b|\bhub\/hub\.(?:sock|lock)\b|\btinkerglass_hub\b/;
-const G2_LINK_SOURCE = /\bTG_FILE_LINK(?:_LOCK)?\b|\blink\/link\.lock\b|\btinkerglass_link\b/;
+const G2_LINK_SOURCE = /\bTG_FILE_LINK(?:_LOCK)?\b|\blink\/link\.lock\b|\btinkerglass_link\b|\btg_stream\.h\b|\bTG_FILE_STREAM_SOCKET\b|\bstream\.sock\b|\bTG_STREAM_[A-Z0-9_]+\b/;
 const G2_UI_LAYOUT = /\bMxBindableAbstractMenu[A-Za-z0-9_]*\b|\bCoreVerticalList_OnSetNoOfItems\b|\b0x248[uUlL]*(?!\w)|\b0x[bB]0[uUlL]*(?!\w)/;
+const G2_REALVIEW = /\bdouble_tap\b|\bVstManager\b|\bVirtualLvManager\b|\btriggerNormalVstToggleRequest\b|\btriggerVirtualToggleRequestByIMU\b/;
 const G2_INPUT = /\bomc_keys\b|\bTG_KEY_(?:BACK|OK|UP|DOWN|LEFT|RIGHT)_(?:DEV|CODE)\b|\bTG_BYPASS_KEY_CODE\b|\/dev\/input\/event/;
+const G2_ARTIFACT_TOKENS: { token: string; what: string; severity: "error" | "warning" }[] = [
+  { token: "/vendor/tinkerglass", what: "G3 versioned /vendor path", severity: "error" },
+  { token: "/vendor/tg_", what: "N3 flat /vendor path", severity: "error" },
+  { token: "/cache/upgrade_test", what: "boot trigger path", severity: "error" },
+  { token: "dji.tinkerglass.boot", what: "G3/N3 boot property", severity: "error" },
+  { token: "link/link.lock", what: "core.link lock", severity: "warning" },
+  { token: "stream.sock", what: "control-link stream socket", severity: "warning" },
+];
 const G2_BOOT_OWNED = new RegExp([
   escapeRe(device.init.audio_service_property),
   escapeRe(device.init.trigger_property),
@@ -638,23 +646,18 @@ const RULES: CompatRule[] = [
   },
   {
     id: "g2.core-unavailable",
-    title: "Requires or uses core.link or core.hub",
-    description: "On Goggles 2 core.link is not started in the data layout, and core.hub is present but its IMU provider reports unavailable. A manifest requiring core.link is an error; core.hub and source references are warnings.",
+    title: "Requires or uses core.link",
+    description: "Goggles 2 starts core.hub (it serves the GFLY IMU) but no core.link/control-link streams in the data layout; a manifest requiring core.link is an error and source use is unverified.",
     severity: "error",
     targets: ["g2"],
     check(ctx) {
       const out: CompatIssue[] = [];
       const requires = ctx.manifest.schema === 3 ? Object.keys(ctx.manifest.requires ?? {}) : ctx.manifest.requires ?? [];
-      for (const dep of requires) {
+      for (const dep of requires)
         if (dep === "core.link")
           out.push(issue("g2.core-unavailable", "error", `requires ${dep}, which is unavailable on Goggles 2`, {
             file: "mod.json", hint: `remove ${dep} from requires or guard the feature on Goggles 2`,
           }));
-        else if (dep === "core.hub")
-          out.push(issue("g2.core-unavailable", "warning", `requires ${dep}; core.hub is present on Goggles 2 but its IMU provider reports unavailable`, {
-            file: "mod.json", hint: `guard head-tracking code on Goggles 2 or remove ${dep} from requires`,
-          }));
-      }
       const firstPerFile = (pattern: RegExp): { hit: SourceHit; count: number }[] => {
         const byFile = new Map<string, { hit: SourceHit; count: number }>();
         const global = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
@@ -666,17 +669,28 @@ const RULES: CompatRule[] = [
         }
         return [...byFile.values()];
       };
-      for (const { hit, count } of firstPerFile(G2_HUB_SOURCE))
-        out.push(issue("g2.core-unavailable", "warning",
-          `uses the tinkerglass hub (core.hub) or its socket/API; core.hub is present on Goggles 2 but its IMU provider reports unavailable (${count} reference${count === 1 ? "" : "s"} in this file)`, {
-            file: hit.source.path, line: hit.line, hint: "guard head-tracking code on Goggles 2; the hub starts but reports TG_HUB_E_UNAVAILABLE for IMU subscribers",
-          }));
       for (const { hit, count } of firstPerFile(G2_LINK_SOURCE))
         out.push(issue("g2.core-unavailable", "warning",
-          `uses the tinkerglass control link (core.link), which is not started in the Goggles 2 data layout (${count} reference${count === 1 ? "" : "s"} in this file)`, {
-            file: hit.source.path, line: hit.line, hint: "remove the dependency or guard control-link code on Goggles 2",
+          `uses the tinkerglass control link (core.link) or its stream API, which is unavailable on Goggles 2 (${count} reference${count === 1 ? "" : "s"} in this file)`, {
+            file: hit.source.path, line: hit.line, hint: "remove the dependency or guard control-link/stream code on Goggles 2",
           }));
       return out;
+    },
+  },
+  {
+    id: "g2.realview",
+    title: "Goggles 3-only Real View / double-tap code",
+    description: "Goggles 2 has no front cameras or Real View; the double_tap setting and VstManager/VirtualLvManager tap hooks are Goggles 3-only.",
+    severity: "warning",
+    targets: ["g2"],
+    check(ctx) {
+      return scanSources(ctx, G2_REALVIEW).map((hit) => {
+        const tokens = uniqueMatches(hit.text, new RegExp(G2_REALVIEW.source, "g"));
+        return issue("g2.realview", "warning", `Goggles 3-only Real View/double-tap API or setting ${tokens.map((t) => JSON.stringify(t)).join(", ")}; it has no effect on Goggles 2`, {
+          file: hit.source.path, line: hit.line,
+          hint: "guard Real View / double_tap code or omit the setting effect on Goggles 2 (no front cameras)",
+        });
+      });
     },
   },
   {
@@ -755,6 +769,24 @@ const RULES: CompatRule[] = [
   },
 
   // built artifacts
+  {
+    id: "g2.artifact-paths",
+    artifactRule: true,
+    title: "G3/N3 path, property or control-link name in a built file",
+    description: "Goggles 2 versions live under /data/tinkerglass/current and core.link is unavailable; prebuilt files embedding G3/N3 paths, the boot property or control-link names will not work there.",
+    severity: "error",
+    targets: ["g2"],
+    check(ctx) {
+      const out: CompatIssue[] = [];
+      for (const a of ctx.artifacts)
+        for (const t of G2_ARTIFACT_TOKENS)
+          if (findAscii(a.data, t.token))
+            out.push(issue("g2.artifact-paths", t.severity, `built file contains ${JSON.stringify(t.token)} (${t.what}), which does not apply to the Goggles 2 data layout`, {
+              file: a.path, hint: "resolve paths and features at runtime via tg_host/env or guard them for Goggles 2",
+            }));
+      return out;
+    },
+  },
   {
     id: "artifact.missing",
     artifactRule: true,

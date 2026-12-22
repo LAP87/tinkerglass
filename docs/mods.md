@@ -459,10 +459,11 @@ or NDK. The default target is N3.
   the build-gated SELinux switch, the `/cache/upgrade_test` boot hook, the
   `dji.audio_service`/`dji.glasses_service` properties, the boot-music marker and `/cache/mute_sound`,
   and launches the UI with `runcon`. RAM installs and the USB mode are refused; `core.link` is
-  unavailable; `core.hub` is present but its IMU provider reports unavailable, so there is no head
-  IMU stream. Input is the Back button plus `cyttsp5_mt` touchpad (contract `keys_g2`), not the G3
-  joystick, and G2 EW/UI layout offsets and frame descriptor sizes differ from G3. Goggles 2 has no
-  front cameras or Real View, so `core.display`'s double-tap filter and setting are G3-only.
+  unavailable; `core.hub` is present and serves the head IMU from the FlyCtrl GFLY log (200 Hz
+  records decimated to the hub's 100 Hz topic), while `core.link` and its streams are not started.
+  Input is the Back button plus `cyttsp5_mt` touchpad (contract `keys_g2`), not the G3 joystick,
+  and G2 EW/UI layout offsets and frame descriptor sizes differ from G3. Goggles 2 has no front
+  cameras or Real View, so `core.display`'s double-tap filter and setting are G3-only.
   `dji.tinkerglass.boot` is a G3/N3 init property and has no role in the G2 data-only boot. Declare
   the exact verified firmware version, not a range:
 
@@ -489,6 +490,14 @@ with a stable `id`, a `severity`, optional `targets` and `check(ctx)`, returning
 file/line where available. `contract/device.json` and `contract/firmware.json` remain the source
 of the paths, platform IDs and install layout the profile is built from.
 
+Porting a G3/N3 mod to Goggles 2: declare `"zv900": "1.12.0"` (exact) and build/check it with
+`tg dev check --target=g2`; resolve files through `h->path()` / the `TG_*` env (`TG_CURRENT_DIR`,
+`TG_LAYOUT=data`), never literal `/vendor/tinkerglass` or `/data/tinkerglass`; guard or drop
+`core.link`/stream code (G2 has no USB mode or control link); `core.hub` and `TG_HUB_TOPIC_IMU`
+are available through GFLY; use the UI SDK/`keys_g2` instead of raw evdev/G3 keys; omit G3-only
+Real View/`double_tap` behavior; and leave the G2 runtime-owned properties, boot trigger and
+audio markers alone.
+
 Errors fail the check; warnings fail only with `--strict`:
 
 | Rule | Severity | What it checks |
@@ -510,10 +519,12 @@ Errors fail the check; warnings fail only with `--strict`:
 | `g2.boot-trigger` | error | `/cache/upgrade_test`, its marker/cache block, `boot.rc`/`TG_PATH_BOOT_RC`/`TG_FILE_BOOT_RC`, `ctl.loadrc`; also the G3/N3-only `dji.tinkerglass.boot` property (unused on G2) |
 | `g2.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*` or `/dev/usb-ffs` in artifacts (G2 has no USB mode/control-link endpoints) |
 | `g2.g3-symbol` | warning | `ZV902`/`zv902` names and `ZV902` artifact strings that may not exist on Goggles 2 (`zv900`) |
-| `g2.core-unavailable` | error for manifest `core.link`, warning for `core.hub` and source references | `requires` on `core.hub`/`core.link`; source use of `tg_hub.h`, the hub socket/API or control-link files. `core.hub` is present on G2 but its IMU provider reports unavailable; `core.link` is not started in the data layout |
+| `g2.core-unavailable` | error for manifest `core.link`, warning for source references | `requires` on `core.link`; source use of `link/link.lock`, `tinkerglass_link`, `tg_stream.h`, `TG_FILE_STREAM_SOCKET`/`stream.sock` or `TG_STREAM_*`. `core.hub` is present on G2 and serves the GFLY IMU; `core.link` and its streams are not started in the data layout |
+| `g2.realview` | warning | G3-only Real View/double-tap code or setting: `double_tap`, `VstManager`, `VirtualLvManager`, `triggerNormalVstToggleRequest`, `triggerVirtualToggleRequestByIMU` |
 | `g2.ui-layout` | warning | G3 EW/UI assumptions: `MxBindableAbstractMenu*`, `CoreVerticalList_OnSetNoOfItems`, fixed `0x248`/`0xb0` offsets and sizes (byte tables containing `0xb0` as data are ignored) |
 | `g2.input` | warning | raw evdev (`/dev/input/event`), `omc_keys`, G3 `TG_KEY_*_DEV`/`TG_KEY_*_CODE` or `TG_BYPASS_KEY_CODE`; G2 uses the Back button and touchpad (`keys_g2`) |
 | `g2.boot-owned` | warning | runtime-owned G2 state: `dji.audio_service`, `dji.glasses_service`, `/tmp/boot_music_play_done`, `/cache/mute_sound` |
+| `g2.artifact-paths` | error (warning for link/stream names) | built files containing `/vendor/tinkerglass`, `/vendor/tg_`, `/cache/upgrade_test`, `dji.tinkerglass.boot`, `link/link.lock` or `stream.sock` |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
 | `artifact.elf-needed` | error | DT_NEEDED outside `libc.so`, `libdl.so`, `libm.so`, `liblog.so` |
