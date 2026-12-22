@@ -416,10 +416,11 @@ range covering the firmware, and its code must respect those constraints.
 Goggles 2 (`zv900`, build `10.00.81.84` / firmware `01.12.0000`) uses a data-only layout: versions
 live under `/data/tinkerglass/v<ver>-<id>` with `/data/tinkerglass/current`, there are no `/vendor`
 writes or remounts and no `boot.rc`, and RAM tries and the tinkerglass USB mode are unavailable.
-The session starts `core.hub` (GFLY IMU log) but not `core.link`. A mod must use the contract's
-`keys_g2` input model (Back button and `cyttsp5_mt` touchpad), resolve files through
-`TG_CURRENT_DIR` / the SDK, and avoid G3-only EW/UI offsets and core assumptions; the G2 profile
-checks these too.
+The session starts `core.hub` (it serves the GFLY IMU) but not `core.link` or its streams. A mod
+must use the contract's `keys_g2` input model (Back button and `cyttsp5_mt` touchpad), resolve
+files through `h->path()` / the `TG_*` environment (`TG_CURRENT_DIR`), omit G3-only Real View/
+`double_tap` behavior, and avoid G3-only EW/UI offsets and core assumptions; the G2 profile checks
+these too.
 
 `tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
 
@@ -440,21 +441,41 @@ stable `id`, a `severity`, optional `targets` and `check(ctx)`, returning issues
 where available. `contract/device.json` and `contract/firmware.json` remain the source of the
 paths, platform IDs and install layout the profile is built from.
 
+Porting a G3/N3 mod to Goggles 2: declare `"zv900": "1.12.0"` (exact) and build/check it with
+`tg dev check --target=g2`; resolve files through `h->path()` / the `TG_*` environment
+(`TG_CURRENT_DIR`), never literal `/vendor/tinkerglass` or `/data/tinkerglass`; guard or drop
+`core.link`/stream code (G2 has no USB mode or control link); `core.hub` and `TG_HUB_TOPIC_IMU`
+are available through GFLY; use the UI SDK/`keys_g2` instead of raw evdev/G3 keys; omit G3-only
+Real View/`double_tap` behavior; and leave the G2 runtime-owned properties, boot trigger and
+audio markers alone.
+
 Errors fail the check; warnings fail only with `--strict`:
 
 | Rule | Severity | What it checks |
 |---|---|---|
 | `manifest.legacy` | warning | schema 2 manifest instead of schema 3 `platforms`; a legacy `firmware` list omitting the target firmware |
 | `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
-| `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
+| `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3, `zv900` on Goggles 2) |
 | `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
-| `source.hardcoded-path` | error on N3, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `g2.range-unverified` | warning | `platforms.zv900` is not the exact verified `1.12.0` (wildcards and ranges warn) |
+| `source.hardcoded-path` | error on N3 and Goggles 2, warning on G3 | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` (and `$TG_CURRENT_DIR` on G2) |
 | `n3.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 keeps SELinux enforcing) |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
 | `n3.data-exec` | warning | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` on N3 |
 | `n3.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3) |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
+| `g2.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor`, `/system` or boot files (`boot.rc`, `ctl.loadrc`); `creat` counts as a write |
+| `g2.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `selinux_state`/`selinux_enforcing`, `/dev/mem`, `devmem`, `runcon` or `setcon` (the G2 runtime owns the single switch and UI `runcon`) |
+| `g2.boot-trigger` | error | `/cache/upgrade_test`, its marker/cache block, `boot.rc`/`TG_PATH_BOOT_RC`/`TG_FILE_BOOT_RC`, `ctl.loadrc`; also the G3/N3-only `dji.tinkerglass.boot` property (unused on G2) |
+| `g2.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*` or `/dev/usb-ffs` in artifacts (G2 has no USB mode/control-link endpoints) |
+| `g2.g3-symbol` | warning | `ZV902`/`zv902` names and `ZV902` artifact strings that may not exist on Goggles 2 (`zv900`) |
+| `g2.core-unavailable` | error for manifest `core.link`, warning for source references | `requires` on `core.link`; source use of `link/link.lock`, `tinkerglass_link`, `tg_stream.h`, `TG_FILE_STREAM_SOCKET`/`stream.sock` or `TG_STREAM_*`. `core.hub` is present on G2 and serves the GFLY IMU; `core.link` and its streams are not started in the data layout |
+| `g2.realview` | warning | G3-only Real View/double-tap code or setting: `double_tap`, `VstManager`, `VirtualLvManager`, `triggerNormalVstToggleRequest`, `triggerVirtualToggleRequestByIMU` |
+| `g2.ui-layout` | warning | G3 EW/UI assumptions: `MxBindableAbstractMenu*`, `CoreVerticalList_OnSetNoOfItems`, fixed `0x248`/`0xb0` offsets and sizes (byte tables containing `0xb0` as data are ignored) |
+| `g2.input` | warning | raw evdev (`/dev/input/event`), `omc_keys`, G3 `TG_KEY_*_DEV`/`TG_KEY_*_CODE` or `TG_BYPASS_KEY_CODE`; G2 uses the Back button and touchpad (`keys_g2`) |
+| `g2.boot-owned` | warning | runtime-owned G2 state: `dji.audio_service`, `dji.glasses_service`, `/tmp/boot_music_play_done`, `/cache/mute_sound` |
+| `g2.artifact-paths` | error (warning for link/stream names) | built files containing `/vendor/tinkerglass`, `/vendor/tg_`, `/cache/upgrade_test`, `dji.tinkerglass.boot`, `link/link.lock` or `stream.sock` |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
 | `artifact.elf-needed` | error | DT_NEEDED outside `libc.so`, `libdl.so`, `libm.so`, `liblog.so` |
@@ -467,7 +488,8 @@ Errors fail the check; warnings fail only with `--strict`:
 `--release` checks a published archive; source rules are skipped there (and listed as that info
 issue). `checkModDir` reports malformed manifests as `manifest.invalid`, `checkRelease` reports
 malformed archives/`release.json` as `release.invalid`. Passing the static check is a checklist,
-not a substitute for trying the mod on an N3: declare `zv300` only after verifying it there.
+not a substitute for trying the mod on an N3 or Goggles 2: declare `zv300` or `zv900` only after
+verifying it there.
 
 ## mod.json
 
