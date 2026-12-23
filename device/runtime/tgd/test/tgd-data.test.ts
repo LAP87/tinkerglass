@@ -216,7 +216,9 @@ describe("data layout", () => {
     const { tag, block } = triggerFiles(r);
     assert.ok(Buffer.byteLength(block) < 4096);
     assert.ok(!block.includes("\n"));
-    assert.match(block, /^\( : > \/cache\/mute_sound \) 2>\/dev\/null; B=\$\(\/system\/bin\/getprop ro\.dji\.build\.version\)/);
+    assert.match(block, /^B=\$\(\/system\/bin\/getprop ro\.dji\.build\.version\); case "\$B" in /);
+    assert.ok(block.indexOf("/cache/mute_sound") > block.indexOf("ro.dji.build.version"),
+      "an unknown G2 build must not touch /cache before the build gate");
     assert.match(block, /\{ \/system\/bin\/setprop dji\.audio_service 0; \( : > \/tmp\/boot_music_play_done \) 2>\/dev\/null; \( : > \/cache\/mute_sound \) 2>\/dev\/null; TG_CURRENT_DIR=/);
     assert.match(block, /\/system\/bin\/getprop ro\.dji\.build\.version/);
     assert.match(block, /10\.00\.81\.84/);

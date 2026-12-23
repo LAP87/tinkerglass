@@ -96,7 +96,6 @@ static const char *build_data_payload(void) {
     size_t n = 0;
 #define G2_TGD_BOOT "TG_CURRENT_DIR=" TG_PATH_DATA_CURRENT " " TG_PATH_DATA_CURRENT "/" TG_FILE_TGD " boot"
     if (pay_add(g_data_payload, sizeof g_data_payload, &n,
-                "( : > " TG_PATH_MUTE_SOUND " ) 2>/dev/null; "
                 "B=$(/system/bin/getprop ro.dji.build.version); case \"$B\" in ") < 0) goto bad;
     for (int i = 0; i < TG_G2_SELINUX_BUILD_COUNT; i++) {
         if (pay_add_case_lit(g_data_payload, sizeof g_data_payload, &n, builds[i]) < 0 ||
