@@ -154,6 +154,42 @@ jobs:
     uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<platform-commit-sha>
 ```
 
+#### Generated assets
+
+Commit generated assets when they are small and rarely change. Otherwise make them in a job of the mod's own CI, with
+any tool, and hand them to both shared workflows by artifact name:
+
+```yaml
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<commit-sha>
+        with:
+          persist-credentials: false
+      - run: node make-assets.ts   # writes assets/*.bin, which git ignores
+      - uses: actions/upload-artifact@<commit-sha>
+        with:
+          name: assets
+          path: assets/*.bin
+          if-no-files-found: error
+  build:
+    needs: assets
+    if: github.ref_type != 'tag'
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-build.yaml@<platform-commit-sha>
+    with:
+      assets-artifact: assets
+```
+
+The `release` job takes the same `needs` and `with`. The mod's code thus never runs in the job that signs and publishes.
+The artifact holds plain files only, without folders; each must match an entry of `assets` in `mod.json` and may not
+replace a committed file. An entry that matches nothing fails the build. The attestation proves which workflow packed the
+files, not how they were made: `tg mod review` lists every asset that is not a file of the commit.
+Before a local `tg dev build`, run the same script; for `tg dev pack`, files kept outside the checkout go in with
+`--assets=<directory>`.
+
+#### Verifying a release
+
 Public repositories support attestations; private/internal
 repositories require GitHub Enterprise Cloud. Verify a downloaded archive against its mod
 repository and the reusable builder:
@@ -668,9 +704,10 @@ version in `requires`.
 
 The tinkerglass console (core.settings) opens from More → tinkerglass (Goggles N3: tinkerglass in the main menu) or with the joystick pushed
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
-that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
-and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches
-belong on the mods' pages. The rail has a LIVE footer and Logs has a source pill per log.
+that off), on the category rail: Home on first use, the last category thereafter. Home shows status cards, rows from mods that declare `home`, devices
+and viewers when present, and recent errors. OK on a card or row does what the mod's page would: it
+flips the first `toggle` among the mod's `menu` entries, else starts the first entry that is not hidden. A mod
+without one has a read-only card. Nothing extra is declared for it. OK on an error opens its line in Logs. The rail has a LIVE footer and Logs has a source pill per log.
 core.display draws pills by DJI's own readouts. None of it knows a mod by name: a mod
 gets each part by declaring it in `home` and writing a status file. The limits (`cards`, `mods`,
 `devices`, `errors`, `footer`, `logs`, `sources`, `pills`, `peers`) and the glyph names are in

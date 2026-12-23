@@ -36,6 +36,8 @@ test("the web app uses one transport at a time, and only the goggles it is conne
           export const sameUsbDevice = (a, b) => a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);`);
         if (specifier === "#core/adblink.ts") return moduleUrl("export const serverOf = () => ({}); export const connectAdb = async (dev) => dev.serve();");
         if (specifier === "#core/usb.ts") return moduleUrl(`export class UsbClaimError extends Error { constructor(reason) { super("could not claim the goggles' DUML USB interface"); this.reason = reason; } }
+          export class NoDeviceChosenError extends Error { constructor() { super("no device chosen"); this.name = "NoDeviceChosenError"; } }
+          export class UnknownDeviceError extends Error { constructor(id) { super("stopped before enabling ADB"); this.id = id; this.name = "UnknownDeviceError"; } }
           export const blackboxLinkOn = async () => { throw new Error("unused"); };
           export const enableAdb = async (usb, opts) => {
             if (globalThis.enableAdb) return globalThis.enableAdb(usb, opts);
@@ -554,5 +556,24 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     goggles.vendorRo = undefined;
     await app.disconnect();
     app.fw = null;
+  });
+
+  await t.test("the unknown-device question ends when its device goes, also before it is asked", { timeout: 2000 }, async () => {
+    const page = app as unknown as { askUnknownDevice(id: unknown, d: unknown): Promise<boolean>; usbGone(d: unknown): void };
+    const id = { raw: "wm170", assumedPlatform: "zv902" }, gone = new Usb("gone");
+    grant(b);
+    assert.equal(await page.askUnknownDevice(id, b), false, "with /app closed nothing would show the question");
+    assert.equal(app.deviceQuestion, null);
+    app.appOpen = true;
+    assert.equal(await page.askUnknownDevice(id, gone), false, "a device already unplugged is not asked about");
+    assert.equal(app.deviceQuestion, null);
+    const asked = page.askUnknownDevice(id, b);
+    while (!app.deviceQuestion) await new Promise((r) => setTimeout(r, 1));
+    page.usbGone(a);
+    assert.ok(app.deviceQuestion, "another device going changes nothing");
+    page.usbGone(b);
+    assert.equal(await asked, false);
+    assert.equal(app.deviceQuestion, null);
+    app.appOpen = false;
   });
 });
