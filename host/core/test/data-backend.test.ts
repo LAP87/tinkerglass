@@ -71,6 +71,18 @@ class FakeDataLink {
     return { tgdStatus: wire(this.state), nowMs: 1000 };
   }
 
+  /** Read-only other-mods probe: a stock goggles tree. */
+  async shellExec() {
+    return {
+      code: 0,
+      out: [
+        "@@VENDOR_ROOT", "@@VENDOR_LIB64", "@@VENDOR_LIB", "@@VENDOR_ETC_INIT",
+        "@@VENDOR_DEFAULT_PROP", "@@PROP_BOOT_JSON", "@@PROP_INIT_RC", "@@KNOWN_PATHS",
+        "@@GPS_STATUS", "@@CACHE_CMD", "@@PROCS", "@@END",
+      ].join("\n"),
+    };
+  }
+
   async readFile(path: string, offset = 0, length = 8192) {
     const none = { exists: false, size: 0, offset: 0, data: new Uint8Array() };
     if (path.endsWith(".log") || path.endsWith(".log.1")) return none;
