@@ -61,7 +61,17 @@ const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")
 type N3Answer = number | null | "gone";
 const n3Command = (pkt: Uint8Array) => new TextDecoder().decode(pkt.subarray(15, pkt.length - 3)).replace(/^foo;/, "");
 
-function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (cmd) => cmd.startsWith("test -f") ? 0x00 : "gone") {
+const hexBytes = (h: string) => {
+  const out = new Uint8Array(h.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(h.slice(2 * i, 2 * i + 2), 16);
+  return out;
+};
+const spacedHex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join(" ");
+
+/** What the fake DCS shell returns for one msg_send command; null = no answer. */
+type DcsAnswer = (cmd: string, payload: Uint8Array) => { resp: Uint8Array; disconnect?: boolean } | null;
+
+function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (cmd) => cmd.startsWith("test -f") ? 0x00 : "gone", dcs?: DcsAnswer) {
   const sent: Uint8Array[] = [];
   const listeners = new Set<(e: USBConnectionEvent) => void>();
   const replies = [frame([0xbc, 0x2a, 0x14, 0x27, 0xc0, 0x00, 0x4f, ...new TextEncoder().encode(handshakeXml)])];
@@ -106,6 +116,17 @@ function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (c
           waiting?.();
         }
       }
+      if (copy[9] === 0x00 && copy[10] === 0x89 && dcs) {   // duss_event_shell msg_send (DCS root path)
+        const cmd = new TextDecoder("latin1").decode(copy.subarray(11, copy.length - 2)).replace(/\0$/, "");
+        const m = /data=0x([0-9a-f]*)$/.exec(cmd);
+        const answer = m ? dcs(cmd, hexBytes(m[1])) : null;
+        if (answer) {
+          const text = `resp_data:\r\n${spacedHex(answer.resp)}\r\nmsg_send end\r\n`;
+          replies.push(frame([0x8e, 0x2a, copy[6], copy[7], 0x00, 0x00, 0x8a, ...new TextEncoder().encode(text)]));
+          waiting?.();
+          if (answer.disconnect) setTimeout(disconnect, 20);
+        }
+      }
       return { status: "ok", bytesWritten: copy.length };
     },
   } as unknown as USBDevice;
@@ -136,6 +157,46 @@ test("enableAdb dispatches N3 blackbox 19/31 frame when handshake reports zv300"
   assert.deepEqual(n3Commands(enablePkts), ["test -f /data/dji/tg-adb.sh", ADB_COMMAND], "the script is there: the probe, then the command once");
   const seq = enablePkts[1][6] | (enablePkts[1][7] << 8);
   assert.equal(hex(enablePkts[1]), hex(blackboxCommandFrame(ADB_COMMAND, seq, firmware.platforms.zv300.blackbox)));
+});
+
+test("enableAdb falls back to the N3 1300 DCS/sys_perf root path when dji_blackbox rejects (0xd6)", async () => {
+  let blocks = 0, importFile = false, importExist = false;
+  const { usb, dev, sent, state } = fakeUsbSession(N3_XML, () => 0xd6, (cmd, p) => {
+    if (cmd.startsWith("msg_send host_id=0x1704 cmd_set=0x0 cmd_id=0x2a data=0x")) {
+      if (p[0] === 1) {
+        blocks++;
+        const total = p[1] | (p[2] << 8) | (p[3] << 16) | (p[4] << 24);
+        const off = total - 512;
+        return { resp: new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, off & 0xff, (off >>> 8) & 0xff, (off >>> 16) & 0xff, (off >>> 24) & 0xff]) };
+      }
+      if (p[0] === 2 || p[0] === 3) return { resp: new Uint8Array([0]) };
+    }
+    if (cmd.includes("cmd_set=0x50 cmd_id=0x10 data=0x02")) {
+      importFile = true;
+      return { resp: new Uint8Array([0, 2]) };
+    }
+    if (cmd.includes("cmd_set=0x50 cmd_id=0x10 data=0x08")) {
+      importExist = true;
+      return { resp: new Uint8Array([7, 8]), disconnect: true };
+    }
+    return null;
+  });
+  const logs: string[] = [];
+  const r = await enableAdb(usb, {
+    log: (s) => logs.push(s),
+    pick: async () => dev,
+    confirmFirmware: async () => true,
+    dcsSwitchMs: 1000,
+  });
+  assert.equal(r.alreadyEnabled, false);
+  assert.equal(r.firmware.version, "01.00.0900");
+  assert.equal(r.cmdId, undefined, "the DCS path has no dji_blackbox cmd_id");
+  assert.ok(blocks > 0 && importFile && importExist, JSON.stringify({ blocks, importFile, importExist }));
+  assert.ok(logs.some((l) => /DCS\/sys_perf/.test(l)), logs.join("\n"));
+  assert.ok(logs.some((l) => /left USB to switch to ADB/.test(l)), logs.join("\n"));
+  assert.equal(state.closed, 1);
+  const cmds = sent.filter((p) => p[9] === 0x00 && p[10] === 0x89);
+  assert.ok(cmds.length >= blocks * 3 + 2);
 });
 
 test("enableAdb stops before any traffic when confirmEnable declines", async () => {

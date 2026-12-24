@@ -45,7 +45,11 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 (`zv300`, supported firmware `01.00.0900`) core support on the enforcing flat backend: executables
+- Goggles N3 firmware `01.00.1300` (build `10.00.67.15`, incremental `38448`) is supported. Its
+  `dji_blackbox` handler rejects commands with status `0xd6` (firmware path whitelist), so `tg adb`
+  falls back to the stock DCS/sys_perf root path and the host's `dji_services` channel (install,
+  start, uninstall, boot start) uses a temporary stock sys_perf shell over root ADB.
+- Goggles N3 (`zv300`, supported firmware `01.00.0900` and `01.00.1300`) core support on the enforcing flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
   `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with

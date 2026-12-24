@@ -5,7 +5,7 @@ import { createWriteStream, existsSync, readFileSync, rmSync, statSync, writeFil
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, requireBundleFor, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
-import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
+import { detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, firmwareListText, INTERACTIVE_SHELL, platformName, targetPlatform, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { fromLink, isHealthy, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { connectAdb, serverOf, type Server } from "../../core/src/adblink.ts";
@@ -122,9 +122,14 @@ const buildFirmware = (build: string): FirmwareInfo => {
   return firmwareInfo(firmwareFromBuild(build, platform), platform);
 };
 
-/** Opens the goggles' dji_services channel over USB, for the backend that works through it. */
+/** Opens the goggles' dji_services channel (blackbox on 01.00.0900, sys_perf over root ADB on 1300). */
 const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
-  if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
+  if (fw.serviceChannel === "sys_perf") {
+    const dev = await connectDevice(r.opts.serial);
+    const { openSysPerfService } = await import("../../core/src/sysperf.ts");
+    return openSysPerfService(dev, fw, { log: progress(r) });
+  }
+  if (fw.serviceChannel !== "blackbox" || !fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
   let usbMod: UsbModule;
   try { usbMod = (await import("usb")) as unknown as UsbModule; }
   catch { throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)"); }
@@ -511,7 +516,7 @@ async function installCmd(r: Run<InstallOpts>, target: "vendor" | "ram"): Promis
   const fw = fwOf(cur), backend = backendOf(fw);
   if (target === "ram") requirePart(fw, "ram", "a temporary install");
   const bundle = await loadBundle(r, fw.platform, hasLocalMods, localNames);
-  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.latest ? `; only ${fw.latest} is supported` : ` on ${fw.platform}`}`);
+  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}${fw.supported.length ? `; supported: ${firmwareListText(fw.supported)}` : ` on ${fw.platform}`}`);
   const readInstalled = () => readInstalledMods(g);
   const installedSnapshot = await readInstalled();
   if (target === "vendor" && installedSnapshot?.ram)
@@ -1114,7 +1119,7 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       allowScan: !!opts.scan,
       confirmFirmware: async (fw) => {
         if (fw.status === "supported") return true;
-        out(`firmware ${fw.version ?? "unknown"} is not supported${fw.latest ? ` (latest supported: ${fw.latest})` : ` on ${fw.platform}`}`);
+        out(`firmware ${fw.version ?? "unknown"} is not supported${fw.supported.length ? ` (supported: ${firmwareListText(fw.supported)})` : ` on ${fw.platform}`}`);
         return !!opts.yes;
       },
       confirmUnknownDevice: async () => !!opts.acceptUnknownDevice,
@@ -1128,7 +1133,9 @@ program.command("adb").description("enable root ADB over USB (DUML)")
       try { await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform); up = true; } catch (e) { last = e as Error; await sleep(1000); }
     }
     if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
-    out(res.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${res.firmware.version}`, { ok: true, ...res });
+    out(res.alreadyEnabled ? "ADB already enabled"
+      : res.cmdId !== undefined ? `ADB enabled; firmware ${res.firmware.version}`
+        : "ADB enabled through the DCS/sys_perf root path", { ok: true, ...res });
     return 0;
   }));
 
