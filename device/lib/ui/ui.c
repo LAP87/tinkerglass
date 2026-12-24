@@ -1025,7 +1025,7 @@ static int key_next_data(tg_ui *ui, int timeout_ms) {
         answer_screencap(ui);
         ui_state_poll(ui);
         int64_t now = tgc_mono_ms();
-        if (ui->back_down_ms && now - ui->back_down_ms >= 1500) { ui->back_down_ms = 0; return UI_KEY_BACK_HELD; }
+        if (ui->back_down_ms[0] && now - ui->back_down_ms[0] >= 1500) { ui->back_down_ms[0] = 0; return UI_KEY_BACK_HELD; }
         if (end >= 0 && now >= end) return TG_UI_NONE;
         struct pollfd pf[2] = { { ui->key_fd[0], POLLIN, 0 }, { ui->key_fd[1], POLLIN, 0 } };
         int wait = end >= 0 && end - now < 100 ? (int)(end - now) : 100;
@@ -1039,8 +1039,8 @@ static int key_next_data(tg_ui *ui, int timeout_ms) {
             while (read(ui->key_fd[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
                 int key = 0;
                 if (i == 0 && ev.type == EV_KEY && ev.code == TG_G2_KEY_BUTTON_CODE) {
-                    if (ev.value == 1) ui->back_down_ms = tgc_mono_ms();
-                    else if (ev.value == 0 && ui->back_down_ms) { ui->back_down_ms = 0; key = TG_UI_BACK; }
+                    if (ev.value == 1) ui->back_down_ms[0] = tgc_mono_ms();
+                    else if (ev.value == 0 && ui->back_down_ms[0]) { ui->back_down_ms[0] = 0; key = TG_UI_BACK; }
                 } else if (i == 1) {
                     key = g2_touch_event(&ev, tgc_mono_ms());
                 }
