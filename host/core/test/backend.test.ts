@@ -47,6 +47,7 @@ test("the firmware picks the backend; unknown firmware gets the versioned one", 
   const g2 = backendOf(firmwareInfo("01.12.0000", "zv900"));
   assert.notEqual(g3.ram, n3.ram);
   assert.notEqual(g2.ram, g3.ram);
+  assert.deepEqual([g3.ownPaths, n3.ownPaths], [["/vendor/tinkerglass", "/data/tinkerglass"], ["/vendor/tg_*", "/data/tinkerglass"]]);
   assert.equal(backendOf(null), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv902")), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv300")).ram, n3.ram, "an unknown N3 firmware is still an N3");
@@ -67,6 +68,7 @@ test("the Goggles 2 data profile refuses every operation until its runtime lands
   const unused = new Proxy({}, { get: () => { throw new Error("unexpected device access"); } }) as LinkGoggles;
   const install = g2.install(unused, {} as never, { mods: [], bootStart: false }, { log: () => {} });
   await assert.rejects(install, /Goggles 2 data-only runtime is not implemented in this build/);
+  await assert.rejects(g2.installBytes({} as never, firmwareInfo("01.12.0000", "zv900")), /Goggles 2 data-only runtime is not implemented in this build/);
   await assert.rejects(g2.uninstall(unused, false, { log: () => {} }), /Goggles 2 data-only runtime/);
   await assert.rejects(g2.start(unused, { log: () => {} }), /Goggles 2 data-only runtime/);
   await assert.rejects(g2.reload(unused, { log: () => {} }), /Goggles 2 data-only runtime/);
