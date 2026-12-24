@@ -46,6 +46,8 @@ test("the firmware picks the backend; unknown firmware gets the versioned one", 
   const g2 = backendOf(g2FirmwareInfoFromBuild("10.00.81.84"));
   assert.notEqual(g3.ram, n3.ram);
   assert.notEqual(g3.ram, g2.ram);
+  assert.deepEqual([g3.ownPaths, n3.ownPaths], [["/vendor/tinkerglass", "/data/tinkerglass"], ["/vendor/tg_*", "/data/tinkerglass"]]);
+  assert.deepEqual(g2.ownPaths, [device.paths.data_root]);
   assert.equal(backendOf(null), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv902")), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv300")).ram, n3.ram, "an unknown N3 firmware is still an N3");

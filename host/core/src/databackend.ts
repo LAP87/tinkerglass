@@ -15,6 +15,11 @@ const PARTS = { ram: false, usbMode: false, rollback: true, kind: "data" } as co
 export const dataBackend = (fw: FirmwareInfo): Backend => {
   const name = platformName(fw.platform);
   return {
+    ownPaths: [device.paths.data_root],
+    async installBytes(plan) {
+      const index = new TextEncoder().encode(plan.index).length;
+      return { vendor: 0, data: plan.files.reduce((sum, f) => sum + f.data.length, index) };
+    },
     ...PARTS,
     currentDir: device.paths.data_current,
 
