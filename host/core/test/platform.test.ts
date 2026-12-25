@@ -99,7 +99,7 @@ test("firmware 01.00.0900 resolves to distinct entries on zv300 vs zv902", () =>
   assert.equal(n3.platform, "zv300");
   assert.equal(n3.status, "supported");
   assert.equal(n3.latest, "01.00.0900");
-  assert.deepEqual(n3.supported, ["01.00.0900", "01.00.1300"]);
+  assert.deepEqual(n3.supported, ["01.00.0112", "01.00.0200", "01.00.0300", "01.00.0400", "01.00.0500", "01.00.0600", "01.00.0900", "01.00.1000", "01.00.1100", "01.00.1300"]);
   assert.equal(n3.adbCmdId, null);
   assert.deepEqual(n3.scanCmdIds, []);
   assert.deepEqual(n3.selinuxState, []);
@@ -117,7 +117,8 @@ test("firmware 01.00.1300 resolves to its N3 entry and build/incremental", () =>
   assert.equal(n3.platform, "zv300");
   assert.equal(n3.status, "supported");
   assert.equal(n3.latest, "01.00.0900", "01.00.0900 remains the recommended firmware for the host channel");
-  assert.deepEqual(n3.supported, ["01.00.0900", "01.00.1300"]);
+  assert.deepEqual(n3.supported, ["01.00.0112", "01.00.0200", "01.00.0300", "01.00.0400", "01.00.0500", "01.00.0600", "01.00.0900", "01.00.1000", "01.00.1100", "01.00.1300"]);
+  assert.equal(n3.serviceChannel, "sys_perf");
   assert.equal(n3.adbCmdId, null);
   assert.deepEqual(n3.scanCmdIds, []);
   assert.deepEqual(n3.selinuxState, []);
@@ -129,6 +130,32 @@ test("firmware 01.00.1300 resolves to its N3 entry and build/incremental", () =>
   assert.equal(firmwareFromIncremental("38448", "zv300"), "01.00.1300");
   assert.equal(firmwareFromIncremental("38448", "zv902"), null);
   assert.equal(firmwareInfo("01.00.1300", "zv902").status, "unknown");
+});
+
+test("all known N3 firmware versions resolve and select the right service channel", () => {
+  const rows: [string, string, string, string, "blackbox" | "sys_perf"][] = [
+    ["01.00.0112", "10.00.37.48", "16868", "01.00.0112", "blackbox"],
+    ["01.00.0300", "10.00.38.24", "18074", "01.00.0300", "blackbox"],
+    ["01.00.0400", "10.00.38.27", "18951", "01.00.0400", "blackbox"],
+    ["01.00.0500", "10.00.38.37", "21538", "01.00.0500", "blackbox"],
+    ["01.00.0600", "10.00.50.35", "24631", "01.00.0600", "blackbox"],
+    ["01.00.0900", "10.00.59.41", "29024", "01.00.0900", "blackbox"],
+    ["01.00.1000", "10.00.62.24", "32056", "01.00.1000", "sys_perf"],
+    ["01.00.1100", "10.00.62.25", "35808", "01.00.1100", "sys_perf"],
+    ["01.00.1300", "10.00.67.15", "38448", "01.00.1300", "sys_perf"],
+  ];
+  for (const [formal, build, incremental, byBuild, channel] of rows) {
+    const fw = firmwareInfo(formal, "zv300");
+    assert.equal(fw.status, "supported", formal);
+    assert.equal(fw.bootStart, true, formal);
+    assert.equal(fw.serviceChannel, channel, formal);
+    assert.equal(firmwareFromBuild(build, "zv300"), byBuild, `${formal} build`);
+    assert.equal(firmwareFromIncremental(incremental, "zv300"), byBuild, `${formal} incremental`);
+    assert.equal(firmwareFromBuild(build, "zv902"), null, `${formal} build on G3`);
+    assert.equal(firmwareFromIncremental(incremental, "zv902"), null, `${formal} incremental on G3`);
+  }
+  assert.equal(firmwareInfo("01.00.0200", "zv300").status, "supported");
+  assert.equal(firmwareFromBuild("10.00.37.48", "zv300"), "01.00.0112", "0112 and 0200 share a build; first entry resolves");
 });
 
 test("a connection only records the firmware: the N3 installs under enforcing, the Goggles 3 do not", async () => {

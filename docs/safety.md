@@ -11,7 +11,7 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/vendor/tg_*` flat files on the N3, `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and exactly the two boot-trigger files in `/cache/upgrade_test/`. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. On the N3 with fw 01.00.1300 (where `dji_blackbox` rejects commands), the root path also writes a tiny `/data/dji/tg-adb-dcs.sh`, a temporary DCS tar under `/data/export/{exported,exist}` (removed by the script) and hook filenames under `/blackbox/system/sys_perf` (removed by the script after the shell starts; root ADB also creates/removes them for the `sys_perf` shell). | `tgd commit` writes only below the version dir plus `boot.rc`; the flat install writes only `/vendor/tg_*` and `/data/tinkerglass/current`; index paths are validated; `boot.c` writes only the trigger pair; `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); the N3 1300 path is in `dcs.ts` / `sysperf.ts`; tests |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/vendor/tg_*` flat files on the N3, `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and exactly the two boot-trigger files in `/cache/upgrade_test/`. No stock file is changed, so there is nothing to back up or restore. One bounded exception: the network mod creates `/data/misc/wifi/wifi_board_config.ini`, the file the Wi-Fi driver reads at load, only when it is missing (DJI's `dji_network` has not created it yet), as a copy of the stock `/vendor/firmware/wifi_board_ww.ini` (what `dji_network` copies there itself); an existing file is never replaced or changed. On the N3 with fw 01.00.1000 and later (where `dji_blackbox` rejects commands), the root path also writes a tiny `/data/dji/tg-adb-dcs.sh`, a temporary DCS tar under `/data/export/{exported,exist}` (removed by the script) and hook filenames under `/blackbox/system/sys_perf` (removed by the script after the shell starts; root ADB also creates/removes them for the `sys_perf` shell). | `tgd commit` writes only below the version dir plus `boot.rc`; the flat install writes only `/vendor/tg_*` and `/data/tinkerglass/current`; index paths are validated; `boot.c` writes only the trigger pair; `mods/network` `board_ini()` (create-if-missing with `link()`, never over an existing file, never the directory); the N3 1300 path is in `dcs.ts` / `sysperf.ts`; tests |
 | I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` and the N3 boot rc set `LD_PRELOAD`, only for `dji_glasses` (the N3 rc preloads `/vendor/tg_bootstrap.so` only into our own service, whose constructor unsets it and becomes `/vendor/tg_tgd boot`); apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |
@@ -148,22 +148,27 @@ Hardware results are on fw 01.00.1600. `contract/firmware.json` also lists 01.00
 01.00.1500 as untested: the ADB and SELinux values (one set for every firmware) are reported
 working there; nothing of tinkerglass is validated on them and boot start is off.
 
-On Goggles N3 (`zv300`), results are on fw `01.00.0900` (build 29024): the enforcing flat
-backend, boot start and root ADB are validated there (rows below) on one unit. Testers installed and ran
-mods on a few more units with the same firmware.
+On Goggles N3 (`zv300`), all formal versions `01.00.0112` through `01.00.1300` are listed as
+supported in the contract. Live tinkerglass results are on fw `01.00.0900` (build 29024): the
+enforcing flat backend, boot start and root ADB are validated there (rows below) on one unit.
+Testers installed and ran mods on a few more units with the same firmware.
 
 On one N3 with fw `01.00.1300` (build `38448`, 2026-12-24), tinkerglass' flat runtime (`tgd`, core
 modules and a mod) was **validated on hardware** when installed over root ADB (OpenDJI's DCS tar +
 sys_perf hook chain): session, menu, settings console, mod page and UI ran; the `/cache` boot trigger
 was planted and armed there, but a power-on start was not yet tested. The path-character whitelist
-added in `01.00.1000` rejects the `dji_blackbox` 19/31 client string on `01.00.1300` with status
-`0xd6` (measured on that unit). `tg adb` now falls back on `01.00.1300` to the same stock DCS tar
-import (`duss_event_shell` + `0x50/0x10`) and a `/blackbox/system/sys_perf` hook that runs
-`/data/dji/tg-adb-dcs.sh` to switch USB to root ADB and removes the hooks/tar; with root ADB, the
-host's `dji_services` channel (install/start/uninstall/boot start) uses a temporary stock sys_perf
-hook shell (`host/core/src/sysperf.ts`). The fallback host path is **host-tested** against the
-protocol and fake devices; the live N3 was off USB before this implementation could be tried on it.
-`01.00.0900` remains the simplest firmware (one-shot `dji_blackbox` ADB enable).
+added in `01.00.1000` rejects the `dji_blackbox` 19/31 client string on `01.00.1000`, `01.00.1100`
+and `01.00.1300` with status `0xd6` (measured on 01.00.1300). `tg adb` falls back on those versions
+to the same stock DCS tar import (`duss_event_shell` + `0x50/0x10`) and a
+`/blackbox/system/sys_perf` hook that runs `/data/dji/tg-adb-dcs.sh` to switch USB to root ADB and
+removes the hooks/tar; with root ADB, the host's `dji_services` channel
+(install/start/uninstall/boot start) uses a temporary stock sys_perf hook shell
+(`host/core/src/sysperf.ts`). OpenDJI live-validated the DCS/sys_perf root path on `01.00.1000`;
+`01.00.1100`'s plaintext tree has the same `sys_perf_monitor`, config store and SELinux policy as
+`01.00.1000`; `01.00.0112`–`01.00.0600` use the same `dji_blackbox`/`upgrade_test` path as
+`01.00.0900`. The fallback host path is **host-tested** against the protocol and fake devices; the
+live N3 was off USB before this implementation could be tried on it. `01.00.0900` remains the
+default/simplest firmware (one-shot `dji_blackbox` ADB enable).
 
 | Item | Status |
 |---|---|

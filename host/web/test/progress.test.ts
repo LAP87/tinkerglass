@@ -94,8 +94,11 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   assert.equal(firmwareWarning(firmwareInfo("01.00.1500"), false), null, "not connected: no warning");
   assert.equal(firmwareWarning(null, true), null, "not read yet");
   assert.equal(firmwareWarning(firmwareInfo("01.00.1300", "zv300"), true), null);
-  const n3Unknown = firmwareWarning(firmwareInfo("01.00.1000", "zv300"), true)!;
-  assert.match(n3Unknown.body, /tested on firmware 01\.00\.0900 and 01\.00\.1300/);
+  assert.equal(firmwareWarning(firmwareInfo("01.00.1100", "zv300"), true), null);
+  assert.equal(firmwareWarning(firmwareInfo("01.00.0112", "zv300"), true), null);
+  const n3Unknown = firmwareWarning(firmwareInfo("01.00.9999", "zv300"), true)!;
+  assert.match(n3Unknown.body, /tested on firmware 01\.00\.0112/);
+  assert.match(n3Unknown.body, /and 01\.00\.1300/);
 });
 
 test("a restart (no steps from the core) moves on with the session's phase", () => {
