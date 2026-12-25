@@ -97,7 +97,7 @@ test("firmware warning: whenever connected goggles run anything but the tested f
   assert.equal(firmwareWarning(firmwareInfo("01.00.1100", "zv300"), true), null);
   assert.equal(firmwareWarning(firmwareInfo("01.00.0112", "zv300"), true), null);
   const n3Unknown = firmwareWarning(firmwareInfo("01.00.9999", "zv300"), true)!;
-  assert.match(n3Unknown.body, /tested on firmware 01\.00\.0112/);
+  assert.match(n3Unknown.body, /supports firmware 01\.00\.0112/);
   assert.match(n3Unknown.body, /and 01\.00\.1300/);
 });
 

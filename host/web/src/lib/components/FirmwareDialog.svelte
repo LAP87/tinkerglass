@@ -6,7 +6,7 @@
   import Icon from "./Icon.svelte";
   const q = $derived(app.fwQuestion!);
   const supported = $derived(q.fw.supported.length ? q.fw.supported : q.fw.latest ? [q.fw.latest] : []);
-  const tested = $derived(supported.length === 1 ? `${supported[0]} only` : firmwareListText(supported));
+  const supportedText = $derived(supported.length === 1 ? `${supported[0]} only` : firmwareListText(supported));
 </script>
 
 <div class="scrim" role="presentation">
@@ -16,7 +16,7 @@
     <div id="fw-body" class="stack tight">
       {#if supported.length}
         <p>
-          tinkerglass is tested on firmware <strong>{tested}</strong>. On other versions the mods can crash the
+          tinkerglass supports firmware <strong>{supportedText}</strong>. On other versions the mods can crash the
           goggles' menu (it comes back by itself), and parts may not work.
         </p>
         {#if q.fw.platform === "zv902"}
@@ -26,7 +26,7 @@
         {/if}
       {:else}
         <p>
-          tinkerglass has no fully tested firmware for the <strong>{platformName(q.fw.platform)}</strong> yet. Mods can crash the
+          tinkerglass has no supported firmware for the <strong>{platformName(q.fw.platform)}</strong> yet. Mods can crash the
           goggles' menu (it comes back by itself), and parts may not work.
         </p>
       {/if}

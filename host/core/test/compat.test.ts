@@ -207,6 +207,15 @@ test("manifest rules gate the target platform, firmware range and SDK", () => {
   assert.equal(g3.ok, true, JSON.stringify(g3.issues));
 });
 
+test("the shared N3 0112/0200 build is alias-aware for mod firmware ranges", () => {
+  const only0200 = baseManifest({ platforms: { zv300: "1.0.200" } });
+  assert.equal(checkManifest(only0200, { target: "n3", firmware: "01.00.0112" }).ok, true);
+  assert.equal(checkManifest(only0200, { target: "n3", firmware: "01.00.0200" }).ok, true);
+  assert.equal(checkManifest(only0200, { target: "n3", firmware: "01.00.0300" }).ok, false);
+  const only0112 = baseManifest({ platforms: { zv300: "1.0.112" } });
+  assert.equal(checkManifest(only0112, { target: "n3", firmware: "01.00.0200" }).ok, true);
+});
+
 test("legacy schema 2 manifests warn rather than block", () => {
   const legacy = validateManifest({
     schema: 2, id: "old", name: "Old", version: "1.0.0", summary: "test",

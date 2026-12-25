@@ -16,13 +16,13 @@ export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean): Fi
     ? " Do not update to 01.00.1700 yet — it is not supported."
     : "";
   const supported = fw.supported.length ? fw.supported : fw.latest ? [fw.latest] : [];
-  const tested = supported.length === 1 ? `${supported[0]} only` : firmwareListText(supported);
+  const supportedText = supported.length === 1 ? `${supported[0]} only` : firmwareListText(supported);
   return {
     title: fw.version ? `Untested firmware ${fw.version}` : "Unknown firmware",
     body: (supported.length
-      ? `tinkerglass is tested on firmware ${tested}. Mods may crash the goggles' menu (it comes back by itself) ` +
+      ? `tinkerglass supports firmware ${supportedText}. Mods may crash the goggles' menu (it comes back by itself) ` +
         `or not work at all.${advisory}`
-      : `tinkerglass has no fully tested firmware for the ${platformName(fw.platform)} yet. Mods may crash the goggles' menu (it comes back by itself) ` +
+      : `tinkerglass has no supported firmware for the ${platformName(fw.platform)} yet. Mods may crash the goggles' menu (it comes back by itself) ` +
         `or not work at all.`) + flat,
   };
 }

@@ -112,7 +112,8 @@ stock root path instead: DCS tar import (DUML `duss_event_shell` + `0x50/0x10`) 
 `/data/dji/tg-adb-dcs.sh` and `/blackbox/system/sys_perf` hook filenames, the stock sys_perf monitor
 runs the script as `dji_services` to switch USB to root ADB and removes the hooks, and with root ADB
 the same stock sys_perf monitor starts a temporary `nc` shell as `dji_services` (`sysperf.ts`) for
-the flat backend's writes and `tgd` commands.
+the flat backend's writes and `tgd` commands; that service is a short file-driven loop under
+`/data/tinkerglass/tmp` spoken to over root ADB, with no network listener.
 
 Both are reached through the control protocol (below): status, settings, files, logs, stop, reload,
 the kill switch and the reboot are the same requests on both. Install, uninstall, start and start at

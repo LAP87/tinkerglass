@@ -71,7 +71,7 @@ const spacedHex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2
 /** What the fake DCS shell returns for one msg_send command; null = no answer. */
 type DcsAnswer = (cmd: string, payload: Uint8Array) => { resp: Uint8Array; disconnect?: boolean } | null;
 
-function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (cmd) => cmd.startsWith("test -f") ? 0x00 : "gone", dcs?: DcsAnswer) {
+function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (cmd) => cmd.startsWith("test -f") ? 0x00 : "gone", dcs?: DcsAnswer, opts: { disconnectOnWms?: boolean } = {}) {
   const sent: Uint8Array[] = [];
   const listeners = new Set<(e: USBConnectionEvent) => void>();
   const replies = [frame([0xbc, 0x2a, 0x14, 0x27, 0xc0, 0x00, 0x4f, ...new TextEncoder().encode(handshakeXml)])];
@@ -107,7 +107,7 @@ function fakeUsbSession(handshakeXml: string, n3: (cmd: string) => N3Answer = (c
         : new Uint8Array(data);
       const copy = new Uint8Array(view);
       sent.push(copy);
-      if (copy[9] === 0x07) disconnect();     // the G3's WMS command
+      if (copy[9] === 0x07 && opts.disconnectOnWms !== false) disconnect();     // the G3's WMS command
       if (copy[9] === 0x19) {                 // the N3's blackbox service
         const st = n3(n3Command(copy));
         if (st === "gone") disconnect();
@@ -218,6 +218,16 @@ test("enableAdb keeps the G3 WMS 07/64 path unchanged for non-N3 handshakes", as
   const enablePkts = sent.filter((p) => p[9] !== 0x00);
   assert.equal(enablePkts.length, 1);
   assert.equal(hex(enablePkts[0]), hex(makePkt(0x1b, 0x07, firmware.platforms.zv902.adb_cmd_id, [0x01], 0x40, 0x2711)));
+});
+
+test("enableAdb keeps a WMS command that does not switch as a failure, not DCS success", async () => {
+  const { usb, dev, state } = fakeUsbSession(G3_XML, undefined, undefined, { disconnectOnWms: false });
+  const logs: string[] = [];
+  await assert.rejects(enableAdb(usb, {
+    log: (l) => logs.push(l), pick: async () => dev, confirmFirmware: async () => true, wmsSwitchMs: 20,
+  }), /did not switch to ADB/);
+  assert.equal(state.closed, 1);
+  assert.ok(!logs.some((l) => l.includes("DCS/sys_perf")), logs.join("\n"));
 });
 
 test("enableAdb: only a closed device list counts as no choice", async () => {

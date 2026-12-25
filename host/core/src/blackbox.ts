@@ -73,7 +73,7 @@ export const BLACKBOX_REJECTED = 0xd6;
 
 /** The error for a command the firmware's dji_blackbox whitelist rejected. */
 export const blackboxRejectedMessage =
-  "dji_blackbox rejected the command (status 0xd6: firmware path whitelist; Goggles N3 01.00.1300 uses its root-ADB DCS/sys_perf path instead)";
+  "dji_blackbox rejected the command (status 0xd6: firmware path whitelist; Goggles N3 01.00.1000 and later use the root-ADB DCS/sys_perf path instead)";
 
 /** Thrown by the blackbox runner/probe when the firmware rejects the client string (0xd6). */
 export class BlackboxRejected extends Error {
@@ -93,7 +93,7 @@ export function blackboxControlFrame(byte0: number, seq: number, cfg: BlackboxCo
 /** A command answered (0x00/e8) this many milliseconds ago is still holding the exporter:
  *  hammering the next one in sooner wedges it until a cancel frame. Measured on N3
  *  hardware (fw 01.00.0900): ~1 s spacing never wedged, back-to-back rm chains did.
- *  On fw 01.00.1300 the handler rejects before running (status 0xd6), so no command reaches
+ *  On fw 01.00.1000 and later the handler rejects before running (status 0xd6), so no command reaches
  *  the exporter; retrying cannot help there. */
 const CMD_PACE_MS = 1100;
 

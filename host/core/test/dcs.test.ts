@@ -1,4 +1,4 @@
-// N3 01.00.1300 DCS root path: MD5, USTAR tar, shell framing and the tar import sequence.
+// N3 01.00.1000+ DCS root path: MD5, USTAR tar, shell framing and the tar import sequence.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { firmwareInfo } from "../src/contract.ts";
@@ -54,9 +54,12 @@ test("dcsAdbTar carries the switch script and 16 hook files, with cleanup", () =
   assert.equal(tar.length % 512, 0);
   const text = dcsAdbScript(cfg, "tgroot-test.tar");
   assert.match(text, /setprop service\.adb\.root 1/);
+  assert.match(text, /setprop service\.adb\.tcp\.port 5555/);
   assert.match(text, /setprop sys\.usb\.config none/);
   assert.match(text, /rm -f \/blackbox\/system\/sys_perf\/\*\/\*tg-adb-dcs\.sh\*/);
   assert.match(text, /rm -f \/data\/export\/exported\/tgroot-test\.tar/);
+  assert.match(text, /rm -f \/data\/dji\/tg-adb-dcs\.sh\n/);
+  assert.ok(text.indexOf("rm -f /blackbox/system/sys_perf") < text.indexOf("setprop sys.usb.config none"), "hooks are retired before the USB switch");
   let count = 0;
   for (let at = 0; at < tar.length;) {
     const h = parseHeader(tar, at);
@@ -128,6 +131,13 @@ test("DcsSession reports shell/import failures and command length limit", async 
       return frame([0x8e, 0x2a, 0, 0, 0x00, 0x00, 0x8a, ...new TextEncoder().encode(text)]);
     },
   };
-  await assert.rejects(new DcsSession(link).request(0x50, 0x10, new Uint8Array([2]), 100), /msg_send failed/);
+  await assert.rejects(new DcsSession(link).request(0x50, 0x10, new Uint8Array([2]), 100), /msg_send failed|incomplete/);
+  const incomplete: DcsLink = {
+    async exchange() {
+      const text = "resp_data:\r\n00\r\n";
+      return frame([0x8e, 0x2a, 0, 0, 0x00, 0x00, 0x8a, ...new TextEncoder().encode(text)]);
+    },
+  };
+  await assert.rejects(new DcsSession(incomplete).request(0x50, 0x10, new Uint8Array([2]), 100), /incomplete reply/);
   assert.throws(() => dcsShellFrame("x".repeat(1008), 1), /too long/);
 });

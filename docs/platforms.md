@@ -24,7 +24,8 @@ On the N3, `01.00.0112` through `01.00.0900` use `dji_blackbox` to enable ADB an
 `dji_services`. `01.00.1000`, `01.00.1100` and `01.00.1300` carry the path-whitelist that rejects
 `dji_blackbox` commands (`status 0xd6`); on those firmware versions the host enables root ADB
 through the stock DCS/sys_perf root path and runs the `dji_services` channel through a stock
-`/blackbox/system/sys_perf` hook shell over root ADB.
+`/blackbox/system/sys_perf`-started file-driven service loop under `/data/tinkerglass/tmp` over root
+ADB (no network listener).
 
 ## Porting a mod
 

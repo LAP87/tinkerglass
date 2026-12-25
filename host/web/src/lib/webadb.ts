@@ -149,34 +149,6 @@ export class WebAdbDevice implements Device {
     return parseRc(await this.adb.subprocess.noneProtocol.spawnWaitText(wrapRc(cmd)));
   }
 
-  /** Connect to a TCP listener on the goggles' localhost through adbd's `tcp:<port>` service. */
-  async connectTcp(port: number, timeoutMs: number): Promise<Pipe> {
-    const what = "the dji_services shell";
-    let sock, timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      sock = await Promise.race([
-        this.adb.createSocket(`tcp:${port}`),
-        new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("connect timeout")), timeoutMs); }),
-      ]);
-    } catch (e) {
-      throw new Error(`${what}: cannot connect to tcp:${port}: ${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-    }
-    const reader = sock.readable.getReader(), writer = sock.writable.getWriter();
-    return {
-      send: async (d) => { await writer.write(d); },
-      async recv() {
-        const r = await reader.read();
-        if (r.done) throw new Error(`${what} closed the connection`);
-        return r.value;
-      },
-      async close() {
-        try { await sock.close(); } catch { /* already closed */ }
-      },
-    };
-  }
-
   /** The server in a shell without a terminal (kept open: closing it ends the server); the frames
    *  on its abstract socket, which ya-webadb opens directly (no forward needed). */
   async connectServer(cmd: string, ready: string, socket: string, timeoutMs: number): Promise<Pipe> {

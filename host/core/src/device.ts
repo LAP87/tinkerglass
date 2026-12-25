@@ -25,9 +25,6 @@ export interface Device {
    *  (at most `timeoutMs`), then connect to the abstract Unix socket `socket` on the goggles. The
    *  pipe fails once the socket or the shell ends; closing it ends both. */
   connectServer?(cmd: string, ready: string, socket: string, timeoutMs: number): Promise<Pipe>;
-  /** Connect to a TCP listener on the goggles' localhost (root-ADB service shell: CLI adb forward,
-   *  WebADB `tcp:` service). */
-  connectTcp?(port: number, timeoutMs: number): Promise<Pipe>;
   /** Recorded by selinux.ts `connected` (which refuses goggles that stay enforcing); unset while
    *  a reconnect has not finished. */
   firmware?: FirmwareInfo;

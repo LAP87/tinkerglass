@@ -1,9 +1,11 @@
-// N3 firmware 01.00.1300 root-ADB provisioning when dji_blackbox 19/31 rejects commands (0xd6):
-// the stock DCS file server imports a tar with ../ traversal into /data, /cache, /blackbox as
+// N3 firmware 01.00.1000 and later root-ADB provisioning when dji_blackbox 19/31 rejects commands
+// (0xd6): the stock DCS file server imports a tar with ../ traversal into /data, /cache, /blackbox as
 // dji_services; a stock sys_perf hook then runs the ADB switch script. Ported from OpenDJI's live
 // 1000/1300 chain (findings/root-and-security/n3-permaroot-hunt.md, tools/duml). Pure framing/tar
 // helpers plus a USB-free DcsLink, so the whole exchange is unit-testable.
-import { BOOT_ADB_SCRIPT } from "./bootadb.ts";
+// Adapted from OpenDJI's sys_perf_transport.py and DCS scripts (MIT, Copyright (c) 2026 LAP87;
+// see THIRD-PARTY-NOTICES).
+
 import { parseDumlFrames, type UsbLike } from "./blackbox.ts";
 import type { DcsConfig, SysPerfConfig } from "./contract.ts";
 import { frame } from "./duml.ts";
@@ -119,16 +121,30 @@ export function ustarTar(entries: TarEntry[]): Uint8Array {
 /** The `./../../../<abs>` traversal entry path the DCS import extracts relative to /data/export/exist. */
 export const traversalPath = (abs: string): string => `./../../..${abs.startsWith("/") ? abs : `/${abs}`}`;
 
-/** The tiny script the sys_perf hook runs: Tinkerglass' ADB switch plus cleanup of hooks and tar. */
+/** The switch script the sys_perf hook runs, matching OpenDJI's live N3 1000/1300 DCS chain,
+ *  plus cleanup of the hooks, tar and itself so queued hook runs cannot switch USB twice. */
+export const DCS_ADB_SCRIPT = [
+  "#!/system/bin/sh",
+  "setprop service.adb.root 1",
+  "setprop service.adb.tcp.port 5555",
+  "setprop sys.usb.config none",
+  "sleep 1",
+  "setprop sys.usb.config rndis,mass_storage,bulk,acm,adb",
+];
+
 export function dcsAdbScript(cfg: DcsConfig, tarName: string, hookPattern = "tg-adb-dcs.sh"): string {
+  // Retire every executable artifact before touching USB: a queued or repeated hook then has
+  // nothing left to run, and a failed switch does not leave hooks or the tar behind.
   return [
-    ...BOOT_ADB_SCRIPT,
+    "#!/system/bin/sh",
     `rm -f /blackbox/system/sys_perf/*/*${hookPattern}*`,
     `rm -f ${cfg.export_dir}/${tarName} ${cfg.exist_dir}/${tarName}`,
+    `rm -f ${cfg.adb_script}`,
+    ...DCS_ADB_SCRIPT.slice(1),
   ].join("\n") + "\n";
 }
 
-/** The tar that enables ADB from stock 01.00.1300: the switch script and the sys_perf hooks. */
+/** The tar that enables ADB from stock N3 01.00.1000+: the switch script and the sys_perf hooks. */
 export function dcsAdbTar(cfg: DcsConfig, sysPerf: SysPerfConfig, tarName: string): Uint8Array {
   const script = dcsAdbScript(cfg, tarName);
   const hookCommand = `sh ${cfg.adb_script}`;
@@ -206,6 +222,7 @@ export class DcsSession {
     const frames = parseDumlFrames(blob).filter((f) => f.sender === 0x8e && f.receiver === 0x2a && f.cmdSet === 0 && f.cmdId === 0x8a);
     if (!frames.length) throw new Error("DCS shell: no reply");
     const text = frames.map((f) => new TextDecoder("latin1").decode(f.payload)).join("");
+    if (!text.includes("msg_send end")) throw new Error(`DCS shell: incomplete reply (no msg_send end): ${text.slice(-300)}`);
     if (text.includes("msg send error") || text.includes("failed count: 1/1"))
       throw new Error(`DCS shell: msg_send failed: ${text.slice(-300)}`);
     const matches = [...text.matchAll(/resp_data:\r?\n([0-9a-f ]*)\r?\n/gi)];

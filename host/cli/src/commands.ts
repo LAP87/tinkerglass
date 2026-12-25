@@ -122,10 +122,9 @@ const buildFirmware = (build: string): FirmwareInfo => {
   return firmwareInfo(firmwareFromBuild(build, platform), platform);
 };
 
-/** Opens the goggles' dji_services channel (blackbox on 01.00.0900, sys_perf over root ADB on 1300). */
-const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
+/** Opens the goggles' dji_services channel (blackbox through 0900, sys_perf over root ADB on 1000+). */
+const serviceChannel = (r: DevRun, fw: FirmwareInfo, dev: Device) => async (): Promise<ServiceChannel> => {
   if (fw.serviceChannel === "sys_perf") {
-    const dev = await connectDevice(r.opts.serial);
     const { openSysPerfService } = await import("../../core/src/sysperf.ts");
     return openSysPerfService(dev, fw, { log: progress(r) });
   }
@@ -279,7 +278,7 @@ async function marketplaceCmd(r: Run<MarketOpts>, apply: boolean): Promise<numbe
       local.push(await readLocalModRelease(archive));
     }
     const platform = await readBundle(new Uint8Array(readFileSync(file)), "local");
-    return withGoggles(r, async ({ g, firmware: fwOf, o }) => {
+    return withGoggles(r, async ({ g, dev, firmware: fwOf, o }) => {
     const cur = await g.status();
     const firmware = fwOf(cur);
     const snapshot = await readInstalledMods(g);
@@ -340,7 +339,7 @@ async function marketplaceCmd(r: Run<MarketOpts>, apply: boolean): Promise<numbe
         mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
         bootStart: bootStart && !temporary,
       }, {
-        ...base, firmware, service: serviceChannel(r, firmware), target: temporary ? "ram" : "vendor", client: `tg marketplace ${platform.meta.version}`,
+        ...base, firmware, service: serviceChannel(r, firmware, dev), target: temporary ? "ram" : "vendor", client: `tg marketplace ${platform.meta.version}`,
         preflight: async () => {
           if (JSON.stringify(snapshot) !== JSON.stringify(await readInstalledMods(live)))
             throw new Error("installed set changed before installation");
@@ -511,7 +510,7 @@ async function installCmd(r: Run<InstallOpts>, target: "vendor" | "ram"): Promis
   const localNames = hasLocalMods ? args.filter((arg) => !/^https?:\/\//i.test(arg)) : args;
   const pr = opts.pr;
   if (pr !== undefined) return withPrBundle(r, () => installCmd(r, target));
-  return withGoggles(r, async ({ g, firmware: fwOf, o }) => {
+  return withGoggles(r, async ({ g, dev, firmware: fwOf, o }) => {
   const cur = await g.status();
   const fw = fwOf(cur), backend = backendOf(fw);
   if (target === "ram") requirePart(fw, "ram", "a temporary install");
@@ -596,7 +595,7 @@ async function installCmd(r: Run<InstallOpts>, target: "vendor" | "ram"): Promis
   const base = o(out);
   const phase = progress(r);
   const res = await backend.install(g, bundle, { mods, bootStart: opts.bootStart === true || keep }, {
-    ...base, firmware: fw, service: serviceChannel(r, fw), target, client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
+    ...base, firmware: fw, service: serviceChannel(r, fw, dev), target, client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
     preflight: async () => {
       if (JSON.stringify(installedSnapshot) !== JSON.stringify(await readInstalled()))
         throw new Error("installed set changed before installation");
@@ -639,9 +638,9 @@ modSourceOptions(deviceOptions(bundleOptions(dev.command("push").description("bu
 deviceOptions(program.command("uninstall").description("remove tinkerglass from the goggles"))
   .option("--purge", "also remove settings and data")
   .action(act<DeviceOpts & { purge?: boolean }>(async (r) => {
-    const { left } = await withGoggles(r, async ({ g, firmware, o }) => {
+    const { left } = await withGoggles(r, async ({ g, dev, firmware, o }) => {
       const fw = firmware(await g.status());
-      return backendOf(fw).uninstall(g, !!r.opts.purge, { ...o(r.out), service: serviceChannel(r, fw) });
+      return backendOf(fw).uninstall(g, !!r.opts.purge, { ...o(r.out), service: serviceChannel(r, fw, dev) });
     });
     r.out(left ? `removed; ${left} old version(s) were still in use and stay on /vendor. To delete now: restart the goggles, then run tg uninstall again.` : "removed", { ok: true, left });
     return 0;
@@ -706,10 +705,10 @@ deviceOptions(program.command("boot").description("start at power-on: on = at ev
   .addArgument(new Argument("<mode>").choices(BOOT_MODES))
   .action(act<DeviceOpts>(async (r) => {
     const mode = r.args[0] as BootMode;
-    return withGoggles(r, async ({ g, firmware, o }) => {
+    return withGoggles(r, async ({ g, dev, firmware, o }) => {
     const s = await g.status().catch(() => null), fw = firmware(s);
     if (mode === "on" && s?.ram) throw new Error("a temporary install is running: tg dev push --undo (or restart the goggles) first, then tg boot on");
-    const res = { ok: true, message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw) }) };
+    const res = { ok: true, message: await backendOf(fw).setBootMode(g, mode, { ...o(r.out), service: serviceChannel(r, fw, dev) }) };
     if (mode === "on") await usbIfWanted(g, o(r.out));
     r.out(mode === "on" ? ARMED_NOTE
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until tg boot on or off"
@@ -720,10 +719,10 @@ deviceOptions(program.command("boot").description("start at power-on: on = at ev
 
 deviceOptions(program.command("start").description("start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy; a running session reloads its UI instead (no stock UI in between, no settle wait)"))
   .option("--full", "stop a running session and start anew")
-  .action(act<DeviceOpts & { full?: boolean }>((r) => withGoggles(r, async ({ g: g0, firmware, o }) => {
+  .action(act<DeviceOpts & { full?: boolean }>((r) => withGoggles(r, async ({ g: g0, dev, firmware, o }) => {
     let g = g0;
     const fw = firmware(await g.status()), backend = backendOf(fw);
-    const sessionOpts = { ...o(r.out), service: serviceChannel(r, fw), reconnected: (n: LinkGoggles) => { g = n; } };
+    const sessionOpts = { ...o(r.out), service: serviceChannel(r, fw, dev), reconnected: (n: LinkGoggles) => { g = n; } };
     g = await usbIfWanted(g, sessionOpts);
     const s = r.opts.full ? await backend.start(g, sessionOpts) : await backend.reload(g, sessionOpts);
     r.out(s.ok ? "running and healthy"
@@ -737,10 +736,10 @@ deviceOptions(program.command("start").description("start the mods exactly as at
 /** Show a mod's settings, or change some through the goggles' one writer once they pass the
  *  installed schema; a change that is not live reloads the session, or starts one. */
 async function config(c: Run<DeviceOpts & BundleOpts>, mod: string, values: Record<string, string>) {
-  return withGoggles(c, async ({ g, firmware, o }) => {
+  return withGoggles(c, async ({ g, dev, firmware, o }) => {
     const r = await changeConfig(g, mod, values);
     if (r.reload) {
-      const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, { ...o(c.out), service: serviceChannel(c, fw) });
+      const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, { ...o(c.out), service: serviceChannel(c, fw, dev) });
       if (!s.ok) throw new Error("the mods did not come back after the reload (tg logs)");
     }
     return r;

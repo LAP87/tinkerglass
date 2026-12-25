@@ -15,7 +15,7 @@ interface FirmwareEntry {
   service_channel?: "blackbox" | "sys_perf";
 }
 
-/** N3 root-ADB dji_services shell through the stock sys_perf_monitor hook filenames. */
+/** N3 root-ADB dji_services service through the stock sys_perf_monitor hook filenames. */
 export interface SysPerfConfig {
   hook_dir: string;
   hook_dirs: string[];
@@ -23,8 +23,6 @@ export interface SysPerfConfig {
   hook_prefix: string;
   hook_suffix: string;
   max_filename_bytes: number;
-  port: number;
-  listener_command: string;
 }
 
 /** Stock N3 DCS tar import used to enable ADB when dji_blackbox rejects commands. */
@@ -119,7 +117,7 @@ export interface FirmwareInfo {
   scanCmdIds: number[];
   /** dji_blackbox ADB command config when the platform has one (zv300), else null */
   blackbox: BlackboxConfig | null;
-  /** the host's dji_services channel for this firmware: blackbox (N3 0900) or sys_perf (N3 1300) */
+  /** the host's dji_services channel for this firmware: blackbox (N3 through 0900) or sys_perf (1000+) */
   serviceChannel: ServiceChannelKind | null;
   sysPerf: SysPerfConfig | null;
   dcs: DcsConfig | null;
@@ -178,6 +176,24 @@ export const flatLayoutAt = (dir: string | undefined): FlatInstallConfig | null 
  * production units ("[sec_debug_state:206] secure debug value 0x0") and waits for a debug
  * password; ENV=/dev/null gives the shell an empty rc instead, and PS1 a prompt. */
 export const INTERACTIVE_SHELL = `ENV=/dev/null PS1='tg:$PWD # ' exec ${device.paths.shell} -i`;
+
+/** Formal versions that are the same firmware build as `version` (0112 and 0200 share build
+ *  10.00.37.48 and incremental 16868; ADB cannot tell them apart). Used by mod compatibility so
+ *  choosing either entry as the canonical one never excludes the other. */
+export function firmwareAliases(version: string, platform: string = targetPlatform()): string[] {
+  const fw = platforms[platform]?.firmware;
+  const entry = fw?.[version];
+  if (!fw || !entry) return [version];
+  const out = new Set<string>([version]);
+  for (const [v, e] of Object.entries(fw)) {
+    if (v === version) continue;
+    const same = entry.build && e.build
+      ? entry.build === e.build
+      : !!entry.incremental && entry.incremental === e.incremental;
+    if (same) out.add(v);
+  }
+  return [...out];
+}
 
 /** Formal version from the module build (ro.dji.build.version; the control link reports it joined with
  *  ro.build.display.id as "a|b", so only the part before "|" counts), when ADB is

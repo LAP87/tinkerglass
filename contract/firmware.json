@@ -52,16 +52,14 @@
       "adb_cmd_id": null,
       "scan_cmd_ids": [],
       "$comment_blackbox": "Goggles N3 (zv300, fw 01.00.0900): no WMS ADB command; dji_blackbox (0x5d) 19/31 runs \"busybox df | grep <string>\" via system() as uid 0 in dji_services. Only sender 0x0a is answered (0x2a times out). Reply payload: 0x00 ok, 0xe8 grep miss (shell ran), 0xd7 busy, 0xe0 no handler. fw 01.00.1000, 01.00.1100 and 01.00.1300 carry the path-character whitelist added in 01.00.1000: metacharacters and spaces in the client string are rejected with 0xd6, so the host uses the sys_perf/DCS fallback there ($comment_sys_perf, $comment_dcs).",
-      "$comment_sys_perf": "N3 fw 01.00.1000 and later root-ADB path for dji_services commands: the stock sys_perf_monitor runs filenames under /blackbox/system/sys_perf/<dir> through a shell tar command as root in dji_services. With root ADB (su may write /blackbox) a short filename starts a local nc shell on 127.0.0.1:<port>; the filename must fit sys_perf_monitor's 255-byte tar command (<= 85 bytes for the longest dir) and is removed once the listener answers.",
+      "$comment_sys_perf": "N3 fw 01.00.1000 and later root-ADB path for dji_services commands: the stock sys_perf_monitor runs filenames under /blackbox/system/sys_perf/<dir> through a shell tar command as root in dji_services. With root ADB (su may write /blackbox and /data/tinkerglass/tmp) a short filename starts a background file-driven service script there; the filename must fit sys_perf_monitor's 255-byte tar command (<= 85 bytes for the longest dir) and the hooks are removed once the script reports ready. The script takes commands and returns output through per-operation files in /data/tinkerglass/tmp (root ADB, no network listener), exits on a stop file/idle/lifetime, and removes its files.",
       "sys_perf": {
         "hook_dir": "/blackbox/system/sys_perf",
         "hook_dirs": ["0", "1", "2", "3"],
         "hook_indices": ["1", "2", "3", "4"],
         "hook_prefix": "ktop.log.",
         "hook_suffix": " #.9999",
-        "max_filename_bytes": 85,
-        "port": 4444,
-        "listener_command": "busybox nc -ll -p {port} -e /system/bin/sh &"
+        "max_filename_bytes": 85
       },
       "$comment_dcs": "Stock N3 fw 01.00.1000+ (1000, 1100, 1300) root entry when dji_blackbox 19/31 rejects (0xd6): DUML duss_event_shell (0x2a -> 0x8e, 00/89, msg_send host_id=0x1704) uploads a tar to export_dir and DCS 0x50/0x10 subcmd 2/8 imports it with ../ traversal as dji_services. Tinkerglass uses a small tar with adb_script and sys_perf hooks that start adb_script, which switches USB to root ADB and removes the hooks and tar; no /system or /vendor writes.",
       "dcs": {

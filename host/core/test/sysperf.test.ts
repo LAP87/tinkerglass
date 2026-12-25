@@ -1,12 +1,11 @@
-// The N3 01.00.1300 dji_services channel over root ADB and the stock sys_perf monitor.
+// The N3 01.00.1000+ dji_services service over root ADB and the stock sys_perf monitor.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { firmwareInfo } from "../src/contract.ts";
 import type { Device, ShellResult } from "../src/device.ts";
-import type { Pipe } from "../src/link.ts";
 import {
   encodeSysPerfCommand, openSysPerfService, sysPerfArmScript, sysPerfCleanupScript,
-  sysPerfHookName, sysPerfHookPaths, sysPerfListenerCommand,
+  sysPerfHookName, sysPerfHookPaths, sysPerfServiceScript,
 } from "../src/sysperf.ts";
 
 const N3_1300 = firmwareInfo("01.00.1300", "zv300");
@@ -18,13 +17,11 @@ test("N3 firmware selects the service channel and carries the sys_perf/DCS contr
   assert.equal(firmwareInfo("01.00.1600", "zv902").serviceChannel, null);
   assert.equal(N3_1300.sysPerf?.hook_dir, "/blackbox/system/sys_perf");
   assert.equal(N3_1300.sysPerf?.max_filename_bytes, 85);
-  assert.equal(N3_1300.sysPerf?.port, 4444);
   assert.equal(N3_1300.dcs?.export_dir, "/data/export/exported");
   assert.equal(N3_1300.dcs?.adb_script, "/data/dji/tg-adb-dcs.sh");
-  assert.equal(sysPerfListenerCommand(N3_1300.sysPerf!), "busybox nc -ll -p 4444 -e /system/bin/sh &");
 });
 
-test("sys_perf hook names encode / and fit the monitor's filename limit", () => {
+test("sys_perf hook names encode /, fit the monitor limit, and the service uses files only", () => {
   const cfg = N3_1300.sysPerf!;
   const cmd = "sh /data/dji/tg-adb-dcs.sh";
   assert.equal(encodeSysPerfCommand(cmd), "x=${PATH:0:1};sh ${x}data${x}dji${x}tg-adb-dcs.sh");
@@ -33,6 +30,12 @@ test("sys_perf hook names encode / and fit the monitor's filename limit", () => 
   const name = sysPerfHookName(cfg, "1", cmd);
   assert.equal(name, "ktop.log.1;x=${PATH:0:1};sh ${x}data${x}dji${x}tg-adb-dcs.sh #.9999");
   assert.ok(new TextEncoder().encode(name).length <= cfg.max_filename_bytes);
+
+  const scriptPath = "/data/tinkerglass/tmp/.t12345678.sh";
+  const serviceName = sysPerfHookName(cfg, "1", `sh ${scriptPath} &`);
+  assert.ok(new TextEncoder().encode(serviceName).length <= cfg.max_filename_bytes);
+  assert.match(serviceName, /x=\$\{PATH:0:1\};sh \$\{x\}data\$\{x\}tinkerglass\$\{x\}tmp\$\{x\}\.t12345678\.sh & #\.9999$/);
+
   const paths = sysPerfHookPaths(cfg, cmd);
   assert.equal(paths.length, 16);
   assert.ok(paths.every((p) => p.startsWith("/blackbox/system/sys_perf/")));
@@ -49,117 +52,189 @@ test("sys_perf hook names encode / and fit the monitor's filename limit", () => 
   assert.match(clean, /^rm -f '/);
   assert.equal(clean.split("'").length - 1 >= 32, true);
 
+  const script = sysPerfServiceScript("/data/tinkerglass/tmp/.t12345678");
+  assert.match(script, /mkdir "\$LOCK" 2>\/dev\/null \|\| exit 0/);
+  assert.match(script, /touch "\$READY"/);
+  assert.match(script, /__TG_RC=/);
+  assert.match(script, /rm -f "\$SELF"/);
+  assert.match(script, /sleep 0\.05/);
+
   assert.throws(() => sysPerfHookName({ ...cfg, max_filename_bytes: 10 }, "1", "true"), /over the 10-byte limit/);
 });
 
-function fakeServiceDevice(opts: { root?: boolean; context?: string; failArm?: boolean; failConnectOnce?: boolean } = {}) {
+type Opts = {
+  root?: boolean;
+  context?: string;
+  failArm?: boolean;
+  failArmReject?: boolean;
+  failPush?: boolean;
+  readyAfterPolls?: number | null;
+  commandCode?: number;
+};
+
+/** A root-ADB device with an in-memory filesystem and a simulated sys_perf service loop. */
+function fakeDevice(opts: Opts = {}) {
+  const files = new Map<string, Uint8Array>();
   const commands: string[] = [];
-  let armed = false, cleaned = 0, connectCalls = 0;
-  const chunks: Uint8Array[] = [];
-  let wake: (() => void) | null = null;
-  let closed = false;
-  let input = "";
-  let pending = "";
-  const sendChunk = (s: string) => { chunks.push(new TextEncoder().encode(s)); wake?.(); };
-  const feed = (line: string) => {
-    const m = /^printf '\\n(__TG_SVC_\d+_)%d(__TG_SVC_END_\d+__)\\n' \$\?$/.exec(line);
-    if (m) {
-      const out = pending === "id" ? "uid=0(root) gid=0(root) groups=0(root)\n"
-        : pending === "cat /proc/self/attr/current" ? `${opts.context ?? "u:r:dji_services:s0"}\n` : "";
-      sendChunk(`${out}\n${m[1]}0${m[2]}\n`);
-      pending = "";
-      return;
-    }
-    if (line.trim()) pending = line.trim();
+  const pushes: string[] = [];
+  const pulled: string[] = [];
+  let armCalls = 0, cleanupCalls = 0, readyPolls = 0;
+  const unquote = (s: string) => s.startsWith("'") && s.endsWith("'") ? s.slice(1, -1).replaceAll("'\\''", "'") : s;
+  const tokens = (cmd: string) => {
+    const out: string[] = [];
+    for (const m of cmd.matchAll(/'[^']*'|"[^"]*"|\S+/g)) out.push(unquote(m[0]));
+    return out;
   };
-  const pipe: Pipe = {
-    async send(data) {
-      if (closed) throw new Error("closed");
-      input += new TextDecoder().decode(data);
-      for (;;) {
-        const i = input.indexOf("\n");
-        if (i < 0) break;
-        const line = input.slice(0, i);
-        input = input.slice(i + 1);
-        feed(line);
-      }
-    },
-    async recv() {
-      while (!chunks.length) {
-        if (closed) throw new Error("closed");
-        await new Promise<void>((ok) => { wake = ok; });
-        wake = null;
-      }
-      return chunks.shift()!;
-    },
-    async close() { closed = true; wake?.(); },
+  const drop = (path: string) => {
+    if (path.endsWith(".*")) {
+      const prefix = path.slice(0, -1);
+      for (const k of [...files.keys()]) if (k.startsWith(prefix)) files.delete(k);
+    } else files.delete(path);
   };
-  const dev: Device & { commands: string[]; get armed(): boolean; get cleaned(): number } = {
+  const runServiceCommand = (cmd: string) => {
+    if (cmd === "id") return { out: opts.root === false ? "uid=2000(u0_a2000) gid=2000\n" : "uid=0(root) gid=0(root)\n", code: 0 };
+    if (cmd === "cat /proc/self/attr/current") return { out: `${opts.context ?? "u:r:dji_services:s0"}\n`, code: 0 };
+    return { out: "", code: opts.commandCode ?? 0 };
+  };
+  const dev: Device & { commands: string[]; pushes: string[]; pulled: string[]; files: Map<string, Uint8Array>; get armCalls(): number; get cleanupCalls(): number } = {
     label: "fake-root-adb",
-    commands,
-    get armed() { return armed; },
-    get cleaned() { return cleaned; },
+    commands, pushes, pulled, files,
+    get armCalls() { return armCalls; },
+    get cleanupCalls() { return cleanupCalls; },
     async sh(cmd: string): Promise<ShellResult> {
       commands.push(cmd);
       if (cmd === "id") return { out: opts.root === false ? "uid=2000(u0_a2000) gid=2000\n" : "uid=0(root) gid=0(root)\n", code: 0 };
       if (cmd.startsWith("for d in ")) {
+        armCalls++;
+        if (opts.failArmReject) throw new Error("ADB dropped while arming");
         if (opts.failArm) return { out: "missing /blackbox/system/sys_perf\n", code: 1 };
-        armed = true;
         return { out: "", code: 0 };
       }
-      if (cmd.startsWith("rm -f ")) { cleaned++; armed = false; return { out: "", code: 0 }; }
+      if (cmd.startsWith("rm -f '/blackbox/system/sys_perf/")) { cleanupCalls++; return { out: "", code: 0 }; }
+      const test = /^test -([fe]) ('[^']*')$/.exec(cmd);
+      if (test) {
+        const path = unquote(test[2]);
+        if (path.endsWith(".ready")) {
+          readyPolls++;
+          if (opts.readyAfterPolls !== null && readyPolls >= (opts.readyAfterPolls ?? 1) && !files.has(path)) {
+            const base = path.slice(0, -".ready".length);
+            const scriptPaths = [...files.keys()].filter((k) => k.startsWith(`${base}.`) && k.endsWith(".sh"));
+            if (scriptPaths.length) files.set(path, new Uint8Array());
+          }
+        }
+        const exists = test[1] === "e" ? files.has(path) || [...files.keys()].some((k) => k.startsWith(path.slice(0, -1))) : files.has(path);
+        return { out: "", code: exists ? 0 : 1 };
+      }
+      const mv = /^mv -f ('[^']*') ('[^']*')$/.exec(cmd);
+      if (mv) {
+        const from = unquote(mv[1]), to = unquote(mv[2]);
+        const data = files.get(from);
+        if (!data) return { out: "No such file", code: 1 };
+        files.delete(from);
+        files.set(to, data);
+        if (to.endsWith(".in")) {
+          const text = new TextDecoder().decode(data);
+          const nl = text.indexOf("\n");
+          const nonce = text.slice(0, nl), body = text.slice(nl + 1);
+          const result = runServiceCommand(body);
+          const outPath = `${to.slice(0, -".in".length)}.out.${nonce}`;
+          const payload = `${result.out}${result.out.endsWith("\n") || !result.out ? "" : "\n"}\n__TG_RC=${result.code}\n`;
+          files.set(outPath, new TextEncoder().encode(result.out ? `${result.out}${result.out.endsWith("\n") ? "" : "\n"}\n__TG_RC=${result.code}\n` : `\n__TG_RC=${result.code}\n`));
+          void payload;
+        }
+        return { out: "", code: 0 };
+      }
+      if (cmd.startsWith("touch ")) {
+        for (const part of cmd.split(";").map((x) => x.trim())) {
+          if (part.startsWith("touch ")) {
+            const path = unquote(part.slice(6).trim());
+            files.set(path, new Uint8Array());
+            if (path.endsWith(".stop")) {
+              const base = path.slice(0, -".stop".length);
+              for (const k of [...files.keys()]) if (k.startsWith(`${base}.`) && k.endsWith(".ready")) files.delete(k);
+            }
+          } else if (part.startsWith("rm -f ") || part.startsWith("rm -rf ")) {
+            const arg = part.split(/\s+/).slice(2).join(" ");
+            for (const tok of tokens(arg)) drop(tok);
+          }
+        }
+        return { out: "", code: 0 };
+      }
+      if (cmd.startsWith("rm -f ") || cmd.startsWith("rm -rf ")) {
+        for (const tok of tokens(cmd.split(/\s+/).slice(2).join(" "))) drop(tok);
+        return { out: "", code: 0 };
+      }
       return { out: "", code: 0 };
     },
-    async push() { throw new Error("unexpected push"); },
-    async pull() { throw new Error("unexpected pull"); },
-    async connectTcp(port: number, _timeoutMs: number) {
-      assert.equal(port, 4444);
-      connectCalls++;
-      if (opts.failConnectOnce && connectCalls === 1) throw new Error("not listening yet");
-      return pipe;
+    async push(path: string, data: Uint8Array) {
+      if (opts.failPush) throw new Error("ADB push failed");
+      pushes.push(path);
+      files.set(path, data);
+    },
+    async pull(path: string) {
+      pulled.push(path);
+      const data = files.get(path);
+      if (!data) throw new Error(`no such remote file: ${path}`);
+      return data;
     },
   };
-  return { dev, commands, pipe };
+  return { dev, files };
 }
 
-test("openSysPerfService arms hooks, probes dji_services, runs commands and cleans up", async () => {
-  const { dev, commands } = fakeServiceDevice({ failConnectOnce: true });
+test("openSysPerfService arms hooks, starts the file loop, probes dji_services, runs commands and cleans up", async () => {
+  const { dev, files } = fakeDevice({ readyAfterPolls: 2 });
   const logs: string[] = [];
   const ch = await openSysPerfService(dev, N3_1300, { log: (s) => logs.push(s), pollMs: 1, timeoutMs: 500 });
-  assert.ok(commands.some((c) => c.startsWith("for d in ") && c.includes("touch ")));
-  assert.ok(commands.some((c) => c.startsWith("rm -f ")));
+  assert.ok(dev.commands.some((c) => c.startsWith("for d in ") && c.includes("touch ")));
+  assert.ok(dev.commands.some((c) => c.startsWith("rm -f '/blackbox/system/sys_perf/")));
+  assert.ok(dev.pushes.some((p) => /^\/data\/tinkerglass\/tmp\/\.t[0-9a-f]{8}\.sh$/.test(p)));
   assert.ok(logs.some((l) => l.includes("sys_perf")));
+  const scriptPath = dev.pushes.find((p) => p.endsWith(".sh"))!;
+  const base = scriptPath.slice(0, -3);
+  assert.ok(new TextEncoder().encode(sysPerfHookName(N3_1300.sysPerf!, "1", `sh ${scriptPath} &`)).length <= N3_1300.sysPerf!.max_filename_bytes);
+  assert.ok(files.has(`${base}.ready`), "service loop is ready after the handshake");
+  assert.equal(files.has(`${base}.sh`), true, "script stays while the channel is open");
+  const before = dev.commands.length;
   await ch.run("touch /vendor/tg_test");
   await ch.run("rm -f /vendor/tg_test");
+  assert.ok(dev.commands.slice(before).some((c) => c.startsWith("mv -f '") && c.endsWith(`'${base}.in'`)));
+  assert.ok(dev.pulled.some((p) => p.startsWith(`${base}.out.`)));
   await ch.close();
-  assert.equal(dev.cleaned, 1);
-  assert.equal(dev.armed, false);
+  assert.equal(files.has(`${base}.ready`), false, "close removes the ready file");
+  assert.equal(files.has(`${base}.sh`), false, "close removes the script");
+  assert.equal(dev.cleanupCalls >= 1, true);
 });
 
-test("openSysPerfService refuses non-root ADB, non-dji_services and a missing listener", async () => {
-  const nonRoot = fakeServiceDevice({ root: false });
+
+test("openSysPerfService refuses non-root ADB, non-dji_services, failed arm and a missing ready signal", async () => {
+  const nonRoot = fakeDevice({ root: false });
   await assert.rejects(openSysPerfService(nonRoot.dev, N3_1300, { timeoutMs: 20 }), /needs root ADB/);
-  assert.equal(nonRoot.dev.armed, false);
+  assert.equal(nonRoot.dev.armCalls, 0);
 
-  const wrongContext = fakeServiceDevice({ context: "u:r:su:s0" });
+  const wrongContext = fakeDevice({ context: "u:r:su:s0" });
   await assert.rejects(openSysPerfService(wrongContext.dev, N3_1300, { pollMs: 1, timeoutMs: 100 }), /not in dji_services/);
-  assert.equal(wrongContext.dev.armed, false);
-  assert.equal(wrongContext.dev.cleaned >= 1, true);
+  assert.equal(wrongContext.dev.cleanupCalls >= 1, true);
+  assert.equal([...wrongContext.files.keys()].some((k) => k.endsWith(".ready")), false);
 
-  const failArm = fakeServiceDevice({ failArm: true });
+  const failArm = fakeDevice({ failArm: true });
   await assert.rejects(openSysPerfService(failArm.dev, N3_1300, { timeoutMs: 20 }), /could not arm/);
+  assert.equal(failArm.dev.cleanupCalls >= 1, true);
 
-  const noListener = fakeServiceDevice();
-  noListener.dev.connectTcp = async () => { throw new Error("not listening"); };
-  await assert.rejects(openSysPerfService(noListener.dev, N3_1300, { pollMs: 1, timeoutMs: 20 }), /did not start/);
-  assert.equal(noListener.dev.cleaned >= 1, true);
+  const rejectArm = fakeDevice({ failArmReject: true });
+  await assert.rejects(openSysPerfService(rejectArm.dev, N3_1300, { timeoutMs: 20 }), /ADB dropped while arming/);
+  assert.equal(rejectArm.dev.cleanupCalls >= 1, true, "cleanup runs even when the arm command rejects");
 
-  const noTcp = fakeServiceDevice();
-  delete noTcp.dev.connectTcp;
-  await assert.rejects(openSysPerfService(noTcp.dev, N3_1300, { timeoutMs: 20 }), /cannot reach a TCP listener/);
+  const failPush = fakeDevice({ failPush: true });
+  await assert.rejects(openSysPerfService(failPush.dev, N3_1300, { timeoutMs: 20 }), /ADB push failed/);
+  assert.equal(failPush.dev.armCalls, 0);
+
+  const noReady = fakeDevice({ readyAfterPolls: null });
+  await assert.rejects(openSysPerfService(noReady.dev, N3_1300, { pollMs: 1, timeoutMs: 20 }), /did not start the service/);
+  assert.equal(noReady.dev.cleanupCalls >= 1, true);
+  assert.equal([...noReady.files.keys()].some((k) => k.endsWith(".ready")), false);
 });
 
 test("openSysPerfService refuses a firmware that does not use sys_perf", async () => {
-  const { dev } = fakeServiceDevice();
+  const { dev } = fakeDevice();
   await assert.rejects(openSysPerfService(dev, N3_0900, { timeoutMs: 20 }), /does not use the sys_perf/);
 });

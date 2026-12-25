@@ -69,33 +69,6 @@ export function socketPipe(sock: Socket, shell: ChildProcessWithoutNullStreams, 
   };
 }
 
-/** A TCP socket on the host as a control pipe (no child process). */
-function socketOnlyPipe(sock: Socket, what: string, onClose?: () => void): Pipe {
-  const chunks: Uint8Array[] = [];
-  let ended: Error | null = null, wake: (() => void) | null = null;
-  sock.on("data", (c: Buffer) => { chunks.push(new Uint8Array(c)); wake?.(); });
-  sock.on("close", () => { ended ??= new Error(`${what} closed the connection`); wake?.(); });
-  sock.on("error", (e) => { ended ??= new Error(`${what}: ${e.message}`); wake?.(); });
-  return {
-    send: (d) => new Promise<void>((ok, fail) => {
-      if (ended) { fail(ended); return; }
-      sock.write(d, (e) => (e ? fail(ended ?? e) : ok()));
-    }),
-    async recv() {
-      while (!chunks.length) {
-        if (ended) throw ended;
-        await new Promise<void>((ok) => { wake = ok; });
-        wake = null;
-      }
-      return chunks.shift()!;
-    },
-    async close() {
-      sock.destroy();
-      onClose?.();
-    },
-  };
-}
-
 /** Resolves once the process printed `line` on its stdout; fails when it ends first or after
  *  `timeoutMs` (with what it said). */
 export function readyLine(p: ChildProcessWithoutNullStreams, line: string, timeoutMs: number, what: string): Promise<void> {
@@ -190,30 +163,6 @@ export class AdbDevice implements Device {
   /** The server runs in `adb shell -T` (kept open: its stdin ending ends the server); the frames go
    *  through `adb forward` to its abstract socket, not through adb's stdio, which Windows'
    *  adb.exe translates as text. */
-  /** Forward a host loopback port to the goggles' TCP listener and connect to it. */
-  async connectTcp(port: number, timeoutMs: number): Promise<Pipe> {
-    const what = "the dji_services shell";
-    const fwd = await adb([...this.sel, "forward", "tcp:0", `tcp:${port}`], { timeoutMs });
-    const localPort = Number(fwd.out.toString().trim());
-    if (fwd.code !== 0 || !Number.isInteger(localPort) || localPort <= 0)
-      throw new Error(`adb forward to ${what}: ${fwd.err.trim() || fwd.out.toString().trim() || `exit ${fwd.code}`}`);
-    const unforward = () => { void adb([...this.sel, "forward", "--remove", `tcp:${localPort}`], { timeoutMs: 10_000 }); };
-    const sock = connect({ host: "127.0.0.1", port: localPort });
-    sock.setNoDelay(true);
-    try {
-      await new Promise<void>((ok, fail) => {
-        const t = setTimeout(() => fail(new Error("connect timeout")), timeoutMs);
-        sock.once("connect", () => { clearTimeout(t); ok(); });
-        sock.once("error", (e) => { clearTimeout(t); fail(e); });
-      });
-    } catch (e) {
-      sock.destroy();
-      unforward();
-      throw new Error(`${what} through adb forward: ${(e as Error).message}`);
-    }
-    return socketOnlyPipe(sock, what, unforward);
-  }
-
   async connectServer(cmd: string, ready: string, socket: string, timeoutMs: number): Promise<Pipe> {
     const what = "the goggles' server";
     const shell = spawn(ADB, [...this.sel, "shell", "-T", cmd], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });

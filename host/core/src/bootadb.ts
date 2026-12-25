@@ -1,6 +1,6 @@
 // Provisioning of /data/dji/tg-adb.sh on a fresh Goggles N3 (fw 01.00.0900) over the
-// dji_blackbox service channel, before the one allowed ADB command runs it. fw 01.00.1300
-// rejects this channel with status 0xd6 (path whitelist). The channel
+// dji_blackbox service channel, before the one allowed ADB command runs it. fw 01.00.1000 and
+// later reject this channel with status 0xd6 (path whitelist). The channel
 // executes each command twice (DUML retransmit) and only reports system()'s exit code, so
 // every command is idempotent: lines go through a grep-guard into a temporary file, which is
 // moved into place only when complete. The file has our own name: N3 ROOT and OpenDJI keep a
