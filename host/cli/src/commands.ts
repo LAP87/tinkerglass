@@ -179,7 +179,17 @@ export async function withGoggles<T>(
   const { g, reconnect, firmware: fw } = await linked(r.opts, opts);
   let live = g;
   const track: Reconnect = async (o) => (live = await reconnect(o));
-  const dev = g.device(track);
+  // Follow the identity-checked live link across reconnects: long operations (the sys_perf service
+  // channel, uploads, screenshots) must use the new connection after Conn.relink(), not the old one.
+  const current = () => live.device(track);
+  const dev: Device = {
+    get label() { return current().label; },
+    sh: (cmd) => current().sh(cmd),
+    push: (path, data) => current().push(path, data),
+    pull: (path) => current().pull(path),
+    pullStream: (path, onChunk) => current().pullStream!(path, onChunk),
+    reconnect: async () => { await track(); },
+  };
   const o = (out: Out) => ({
     log: progress({ json: r.json, out }), reconnect: track,
     reconnected: (n: LinkGoggles) => { live = n; },

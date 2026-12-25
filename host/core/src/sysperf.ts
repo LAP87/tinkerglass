@@ -208,7 +208,7 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
   const log = opts.log ?? (() => {});
   const timeoutMs = opts.timeoutMs ?? 120_000;
 
-  const root = await dev.sh("id");
+  const root = await bounded(dev.sh("id"), Math.min(timeoutMs, 10_000), "could not check root ADB for the sys_perf service within 10 s");
   if (root.code !== 0 || !/\buid=0\b/.test(root.out))
     throw new Error(`the sys_perf dji_services channel needs root ADB (got: ${root.out.trim().slice(0, 120) || `exit ${root.code}`})`);
 
@@ -237,16 +237,20 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
   try {
     await bounded(pushFile(dev, scriptPath, enc.encode(sysPerfServiceScript(base)), 0o644), Math.min(timeoutMs, 30_000),
       "could not write the sys_perf service script within 30 s");
-    const arm = await dev.sh(sysPerfArmScript(cfg, hookCommand));
+    const arm = await bounded(dev.sh(sysPerfArmScript(cfg, hookCommand)), Math.min(timeoutMs, 30_000),
+      `could not arm the sys_perf hooks within ${Math.max(1, Math.min(Math.round(timeoutMs / 1000), 30))} s`);
     if (arm.code !== 0) throw new Error(`could not arm the sys_perf hooks: ${arm.out.trim().slice(-300) || `exit ${arm.code}`}`);
 
     const deadline = Date.now() + timeoutMs;
+    const startTimeout = `the sys_perf monitor did not start the service within ${Math.round(timeoutMs / 1000)} s`;
     for (;;) {
-      const r = await dev.sh(`test -f ${shq(readyPath)}`);
-      if (r.code === 0) break;
       const left = deadline - Date.now();
-      if (left <= 0) throw new Error(`the sys_perf monitor did not start the service within ${Math.round(timeoutMs / 1000)} s`);
-      await sleep(Math.min(opts.pollMs ?? 500, left));
+      if (left <= 0) throw new Error(startTimeout);
+      const r = await bounded(dev.sh(`test -f ${shq(readyPath)}`), left, startTimeout);
+      if (r.code === 0) break;
+      const rest = deadline - Date.now();
+      if (rest <= 0) throw new Error(startTimeout);
+      await sleep(Math.min(opts.pollMs ?? 500, rest));
     }
     channel = createFileChannel(dev, base, 80);
     const probe = await channel.runRaw("id", 5000);

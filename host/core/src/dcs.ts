@@ -126,7 +126,8 @@ export const traversalPath = (abs: string): string => `./../../..${abs.startsWit
 export const DCS_ADB_SCRIPT = [
   "#!/system/bin/sh",
   "setprop service.adb.root 1",
-  "setprop service.adb.tcp.port 5555",
+  // init.e3t.usb.rc already sets service.adb.tcp.port 5555 on init_usb2; do not add a TCP listener
+  // setup of our own here.
   "setprop sys.usb.config none",
   "sleep 1",
   "setprop sys.usb.config rndis,mass_storage,bulk,acm,adb",

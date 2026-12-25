@@ -69,6 +69,7 @@ type Opts = {
   failArmReject?: boolean;
   failPush?: boolean;
   readyAfterPolls?: number | null;
+  hangReady?: boolean;
   commandCode?: number;
 };
 
@@ -114,6 +115,7 @@ function fakeDevice(opts: Opts = {}) {
       const test = /^test -([fe]) ('[^']*')$/.exec(cmd);
       if (test) {
         const path = unquote(test[2]);
+        if (opts.hangReady && test[1] === "f" && path.endsWith(".ready")) return new Promise<ShellResult>(() => {});
         if (path.endsWith(".ready")) {
           readyPolls++;
           if (opts.readyAfterPolls !== null && readyPolls >= (opts.readyAfterPolls ?? 1) && !files.has(path)) {
@@ -232,6 +234,15 @@ test("openSysPerfService refuses non-root ADB, non-dji_services, failed arm and 
   await assert.rejects(openSysPerfService(noReady.dev, N3_1300, { pollMs: 1, timeoutMs: 20 }), /did not start the service/);
   assert.equal(noReady.dev.cleanupCalls >= 1, true);
   assert.equal([...noReady.files.keys()].some((k) => k.endsWith(".ready")), false);
+});
+
+test("openSysPerfService bounds a pending ready check by the startup deadline and cleans up", async () => {
+  const hang = fakeDevice({ hangReady: true });
+  const t0 = Date.now();
+  await assert.rejects(openSysPerfService(hang.dev, N3_1300, { pollMs: 1, timeoutMs: 30 }), /did not start the service/);
+  assert.ok(Date.now() - t0 < 1000, "the pending request did not outlast the deadline");
+  assert.equal(hang.dev.cleanupCalls >= 1, true);
+  assert.equal([...hang.files.keys()].some((k) => k.endsWith(".ready")), false);
 });
 
 test("openSysPerfService refuses a firmware that does not use sys_perf", async () => {
