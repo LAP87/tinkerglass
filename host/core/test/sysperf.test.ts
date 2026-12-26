@@ -70,6 +70,7 @@ type Opts = {
   failPush?: boolean;
   readyAfterPolls?: number | null;
   hangReady?: boolean;
+  slowArmMs?: number;
   commandCode?: number;
 };
 
@@ -95,6 +96,7 @@ function fakeDevice(opts: Opts = {}) {
   const runServiceCommand = (cmd: string) => {
     if (cmd === "id") return { out: opts.root === false ? "uid=2000(u0_a2000) gid=2000\n" : "uid=0(root) gid=0(root)\n", code: 0 };
     if (cmd === "cat /proc/self/attr/current") return { out: `${opts.context ?? "u:r:dji_services:s0"}\n`, code: 0 };
+    if (cmd === "fail") return { out: "boom\n", code: 3 };
     return { out: "", code: opts.commandCode ?? 0 };
   };
   const dev: Device & { commands: string[]; pushes: string[]; pulled: string[]; files: Map<string, Uint8Array>; get armCalls(): number; get cleanupCalls(): number } = {
@@ -107,6 +109,7 @@ function fakeDevice(opts: Opts = {}) {
       if (cmd === "id") return { out: opts.root === false ? "uid=2000(u0_a2000) gid=2000\n" : "uid=0(root) gid=0(root)\n", code: 0 };
       if (cmd.startsWith("for d in ")) {
         armCalls++;
+        if (opts.slowArmMs) await new Promise<void>((r) => setTimeout(r, opts.slowArmMs));
         if (opts.failArmReject) throw new Error("ADB dropped while arming");
         if (opts.failArm) return { out: "missing /blackbox/system/sys_perf\n", code: 1 };
         return { out: "", code: 0 };
@@ -243,6 +246,26 @@ test("openSysPerfService bounds a pending ready check by the startup deadline an
   assert.ok(Date.now() - t0 < 1000, "the pending request did not outlast the deadline");
   assert.equal(hang.dev.cleanupCalls >= 1, true);
   assert.equal([...hang.files.keys()].some((k) => k.endsWith(".ready")), false);
+});
+
+test("openSysPerfService reports a nonzero service command and lets later commands run", async () => {
+  const { dev } = fakeDevice();
+  const ch = await openSysPerfService(dev, N3_1300, { pollMs: 1, timeoutMs: 500 });
+  try {
+    await assert.rejects(ch.run("fail"), /dji_services command failed \(exit 3\): boom/);
+    await ch.run("ok");
+  } finally {
+    await ch.close();
+  }
+});
+
+test("openSysPerfService cleans hooks again when a timed-out arm settles later", async () => {
+  const slow = fakeDevice({ slowArmMs: 50 });
+  await assert.rejects(openSysPerfService(slow.dev, N3_1300, { pollMs: 1, timeoutMs: 20 }), /could not arm/);
+  const first = slow.dev.cleanupCalls;
+  assert.ok(first >= 1);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(slow.dev.cleanupCalls > first, "cleanup runs again after the delayed arm completes");
 });
 
 test("openSysPerfService refuses a firmware that does not use sys_perf", async () => {

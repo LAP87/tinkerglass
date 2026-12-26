@@ -169,7 +169,13 @@ function createFileChannel(dev: Device, base: string, pollMs: number): LocalChan
   }
 
   const run: ServiceRunner = (cmd) => {
-    const p = tail.then(async () => { await runRaw(cmd); });
+    const p = tail.then(async () => {
+      const r = await runRaw(cmd);
+      if (r.code !== 0) {
+        const said = r.out.trim();
+        throw new Error(`dji_services command failed (exit ${r.code})${said ? `: ${said.slice(-300)}` : ""}`);
+      }
+    });
     tail = p.catch(() => undefined);
     return p;
   };
@@ -207,8 +213,10 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
     throw new Error(`firmware ${fw.version ?? "unknown"} does not use the sys_perf dji_services channel`);
   const log = opts.log ?? (() => {});
   const timeoutMs = opts.timeoutMs ?? 120_000;
+  const openDeadline = Date.now() + timeoutMs;
+  const remaining = () => Math.max(0, openDeadline - Date.now());
 
-  const root = await bounded(dev.sh("id"), Math.min(timeoutMs, 10_000), "could not check root ADB for the sys_perf service within 10 s");
+  const root = await bounded(dev.sh("id"), Math.min(remaining(), 10_000), "could not check root ADB for the sys_perf service within the startup deadline");
   if (root.code !== 0 || !/\buid=0\b/.test(root.out))
     throw new Error(`the sys_perf dji_services channel needs root ADB (got: ${root.out.trim().slice(0, 120) || `exit ${root.code}`})`);
 
@@ -233,22 +241,32 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
   };
 
   let channel: LocalChannel | null = null;
+  let armAttempt: Promise<{ out: string; code: number }> | null = null;
+  let armTimedOut = false;
+  const cleanupHooks = () => bounded(dev.sh(sysPerfCleanupScript(cfg, hookCommand)), 10_000, "hook cleanup timed out");
   log("starting the dji_services service through the stock sys_perf monitor…");
   try {
-    await bounded(pushFile(dev, scriptPath, enc.encode(sysPerfServiceScript(base)), 0o644), Math.min(timeoutMs, 30_000),
-      "could not write the sys_perf service script within 30 s");
-    const arm = await bounded(dev.sh(sysPerfArmScript(cfg, hookCommand)), Math.min(timeoutMs, 30_000),
-      `could not arm the sys_perf hooks within ${Math.max(1, Math.min(Math.round(timeoutMs / 1000), 30))} s`);
+    await bounded(pushFile(dev, scriptPath, enc.encode(sysPerfServiceScript(base)), 0o644), Math.min(remaining(), 30_000),
+      "could not write the sys_perf service script within the startup deadline");
+    armAttempt = dev.sh(sysPerfArmScript(cfg, hookCommand));
+    let armSettled = false;
+    armAttempt.then(() => { armSettled = true; }, () => { armSettled = true; });
+    let arm: { out: string; code: number };
+    try {
+      arm = await bounded(armAttempt, Math.min(remaining(), 30_000), "could not arm the sys_perf hooks within the startup deadline");
+    } catch (e) {
+      if (!armSettled) armTimedOut = true;
+      throw e;
+    }
     if (arm.code !== 0) throw new Error(`could not arm the sys_perf hooks: ${arm.out.trim().slice(-300) || `exit ${arm.code}`}`);
 
-    const deadline = Date.now() + timeoutMs;
     const startTimeout = `the sys_perf monitor did not start the service within ${Math.round(timeoutMs / 1000)} s`;
     for (;;) {
-      const left = deadline - Date.now();
+      const left = remaining();
       if (left <= 0) throw new Error(startTimeout);
       const r = await bounded(dev.sh(`test -f ${shq(readyPath)}`), left, startTimeout);
       if (r.code === 0) break;
-      const rest = deadline - Date.now();
+      const rest = remaining();
       if (rest <= 0) throw new Error(startTimeout);
       await sleep(Math.min(opts.pollMs ?? 500, rest));
     }
@@ -257,7 +275,7 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
     if (!/\buid=0\b/.test(probe.out)) throw new Error(`the sys_perf service is not root (${probe.out.trim().slice(0, 120)})`);
     const context = await channel.runRaw("cat /proc/self/attr/current", 5000);
     if (!/dji_services/.test(context.out)) throw new Error(`the sys_perf service is not in dji_services (${context.out.trim().slice(0, 120)})`);
-    const clean = await bounded(dev.sh(sysPerfCleanupScript(cfg, hookCommand)), 10_000, "could not remove the sys_perf hooks");
+    const clean = await cleanupHooks();
     if (clean.code !== 0) throw new Error(`could not remove the sys_perf hooks: ${clean.out.trim().slice(-200) || `exit ${clean.code}`}`);
     const ready = channel;
     channel = null;
@@ -266,9 +284,13 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
       close: async () => { await ready.close(); },
     };
   } catch (e) {
-    await bounded(dev.sh(sysPerfCleanupScript(cfg, hookCommand)), 10_000, "hook cleanup timed out").catch(() => undefined);
+    await cleanupHooks().catch(() => undefined);
     if (channel) await channel.close().catch(() => undefined);
     await stopScript();
+    if (armTimedOut && armAttempt) {
+      // bounded() only stopped waiting; a late arm can still create the hooks. Retire them when it settles.
+      void armAttempt.then(() => cleanupHooks().catch(() => undefined), () => cleanupHooks().catch(() => undefined));
+    }
     throw e;
   }
 }
