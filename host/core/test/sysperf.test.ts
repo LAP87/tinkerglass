@@ -100,11 +100,12 @@ function fakeDevice(opts: Opts = {}) {
     if (cmd === "fail") return { out: "boom\n", code: 3 };
     return { out: "", code: opts.commandCode ?? 0 };
   };
-  const dev: Device & { commands: string[]; pushes: string[]; pulled: string[]; files: Map<string, Uint8Array>; get armCalls(): number; get cleanupCalls(): number } = {
+  const dev: Device & { commands: string[]; pushes: string[]; pulled: string[]; files: Map<string, Uint8Array>; get armCalls(): number; get cleanupCalls(): number; get cleanupHung(): boolean } = {
     label: "fake-root-adb",
     commands, pushes, pulled, files,
     get armCalls() { return armCalls; },
     get cleanupCalls() { return cleanupCalls; },
+    get cleanupHung() { return hungCleanup; },
     async sh(cmd: string): Promise<ShellResult> {
       commands.push(cmd);
       if (cmd === "id") return { out: opts.root === false ? "uid=2000(u0_a2000) gid=2000\n" : "uid=0(root) gid=0(root)\n", code: 0 };
@@ -265,13 +266,17 @@ test("openSysPerfService reports a nonzero service command and lets later comman
 });
 
 test("openSysPerfService bounds a hung command cleanup so the queue advances", async () => {
-  const { dev } = fakeDevice({ hangCleanup: ".out." });
+  const opts: Opts = {};
+  const { dev } = fakeDevice(opts);
   const ch = await openSysPerfService(dev, N3_1300, { pollMs: 1, timeoutMs: 500 });
   try {
+    // Startups probes and cleans up too; hang only the first command's cleanup afterwards.
+    opts.hangCleanup = ".out.";
     const t0 = Date.now();
-    await ch.run("ok");
-    assert.ok(Date.now() - t0 < 5000, "a hung cleanup did not hold the command open");
-    await ch.run("ok");
+    const first = ch.run("ok"), second = ch.run("ok");
+    await Promise.all([first, second]);
+    assert.equal(dev.cleanupHung, true, "cleanup stalled during the first command");
+    assert.ok(Date.now() - t0 < 5000, "both queued commands settled after the cleanup timeout");
   } finally {
     await ch.close();
   }
