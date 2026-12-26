@@ -141,13 +141,14 @@ function createFileChannel(dev: Device, base: string, pollMs: number): LocalChan
       if (ms <= 0) throw new Error(what);
       return ms;
     };
+    const cleanup = (path: string) => bounded(dev.sh(`rm -f ${shq(path)}`), 2000, "command cleanup timed out").catch(() => undefined);
     const sendTimeout = `could not send the dji_services command within ${Math.round(timeoutMs / 1000)} s`;
     try {
       await bounded(pushFile(dev, tmpIn, enc.encode(`${nonce}\n${cmd}`), 0o644), left(sendTimeout), sendTimeout);
       const mv = await bounded(dev.sh(`mv -f ${shq(tmpIn)} ${shq(inPath)}`), left(sendTimeout), sendTimeout);
       if (mv.code !== 0) throw new Error(`could not queue the dji_services command: ${mv.out.trim().slice(-200) || `exit ${mv.code}`}`);
     } catch (e) {
-      await dev.sh(`rm -f ${shq(tmpIn)}`).catch(() => undefined);
+      await cleanup(tmpIn);
       throw e;
     }
 
@@ -161,7 +162,7 @@ function createFileChannel(dev: Device, base: string, pollMs: number): LocalChan
     }
 
     const raw = await bounded(dev.pull(outPath), Math.max(1000, deadline - Date.now()), waitTimeout);
-    await dev.sh(`rm -f ${shq(outPath)}`).catch(() => undefined);
+    await cleanup(outPath);
     const text = dec.decode(raw);
     const m = /\n?__TG_RC=(\d+)\r?\n$/.exec(text);
     if (!m) throw new Error("the dji_services shell returned no exit code");

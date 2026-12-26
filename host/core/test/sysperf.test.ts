@@ -72,6 +72,7 @@ type Opts = {
   hangReady?: boolean;
   slowArmMs?: number;
   commandCode?: number;
+  hangCleanup?: string;
 };
 
 /** A root-ADB device with an in-memory filesystem and a simulated sys_perf service loop. */
@@ -80,7 +81,7 @@ function fakeDevice(opts: Opts = {}) {
   const commands: string[] = [];
   const pushes: string[] = [];
   const pulled: string[] = [];
-  let armCalls = 0, cleanupCalls = 0, readyPolls = 0;
+  let armCalls = 0, cleanupCalls = 0, readyPolls = 0, hungCleanup = false;
   const unquote = (s: string) => s.startsWith("'") && s.endsWith("'") ? s.slice(1, -1).replaceAll("'\\''", "'") : s;
   const tokens = (cmd: string) => {
     const out: string[] = [];
@@ -166,6 +167,10 @@ function fakeDevice(opts: Opts = {}) {
         return { out: "", code: 0 };
       }
       if (cmd.startsWith("rm -f ") || cmd.startsWith("rm -rf ")) {
+        if (cmd.startsWith("rm -f ") && opts.hangCleanup && cmd.includes(opts.hangCleanup) && !hungCleanup) {
+          hungCleanup = true;
+          return new Promise<ShellResult>(() => {});
+        }
         for (const tok of tokens(cmd.split(/\s+/).slice(2).join(" "))) drop(tok);
         return { out: "", code: 0 };
       }
@@ -253,6 +258,19 @@ test("openSysPerfService reports a nonzero service command and lets later comman
   const ch = await openSysPerfService(dev, N3_1300, { pollMs: 1, timeoutMs: 500 });
   try {
     await assert.rejects(ch.run("fail"), /dji_services command failed \(exit 3\): boom/);
+    await ch.run("ok");
+  } finally {
+    await ch.close();
+  }
+});
+
+test("openSysPerfService bounds a hung command cleanup so the queue advances", async () => {
+  const { dev } = fakeDevice({ hangCleanup: ".out." });
+  const ch = await openSysPerfService(dev, N3_1300, { pollMs: 1, timeoutMs: 500 });
+  try {
+    const t0 = Date.now();
+    await ch.run("ok");
+    assert.ok(Date.now() - t0 < 5000, "a hung cleanup did not hold the command open");
     await ch.run("ok");
   } finally {
     await ch.close();
