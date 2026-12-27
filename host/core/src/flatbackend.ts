@@ -119,10 +119,11 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         const flat = await makeFlatPlan(plan, fw);
         const same = await unchangedVendorFiles(dev(c), flat.files);
         const disks = await c.g.systemInfo().then(info => info.disks, () => []);
-        const previousFiles = previous
-          ? [...previous.files, { dest: `${fw.flat!.data_current}/${FLAT_INDEX}`, data: previous.index }]
-          : [];
-        checkFlatSpace(flat.files, previousFiles, disks, device.limits.log_bytes, log, same);
+        const index = `${fw.flat!.data_current}/${FLAT_INDEX}`;
+        const previousFiles = (previous ? [...previous.files, { dest: index, data: previous.index }] : [])
+          .map((f) => ({ dest: f.dest, data: f.data, kind: f.dest.startsWith("/vendor/") ? "vendor" as const : "data" as const }));
+        // The log keeps one rotated file beside the current one.
+        checkFlatSpace(flat.files, previousFiles, index, disks, 2 * device.limits.log_bytes, log, same);
         let written = false, wasArmed = false;
         const failed = async (error: string, more: object = {}) => ({ ok: false, plan, status: await c.status().catch(() => null), rolledBack: false, error, ...more });
         try {

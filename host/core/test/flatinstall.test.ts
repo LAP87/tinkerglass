@@ -417,15 +417,43 @@ test("insufficient space leaves the running N3 installation untouched", async ()
   }
 });
 
-test("update credits the old flat.index size removed before writing the replacement", async () => {
+/** Blocks as KB: every file of the fixture fills one. */
+const kb = (n: number) => n * 4;
+
+test("a tight /data refuses an update whose data files have no room for their second copy", async () => {
   const g = goggles();
   assert.ok((await install(g, "0.1.0", [])).ok);
-  const index = g.dev.files.get(`${FW.flat!.data_current}/flat.index`)?.data.length ?? 0;
-  assert.ok(index > 0);
-  const orig = g.g.systemInfo;
-  g.g.systemInfo = async () => ({ disks: ["/vendor", "/data"].map((mount) => ({
-    mount, freeKb: mount === "/data" ? Math.ceil(device.limits.log_bytes / 1024) : 100000,
-  })) }) as Awaited<ReturnType<typeof orig>>;
+  const free = { "/data": 0, "/vendor": 100000 } as Record<string, number>;
+  g.g.systemInfo = (async () => ({ disks: Object.entries(free).map(([mount, freeKb]) => ({ mount, freeKb })) })) as unknown as typeof g.g.systemInfo;
+  const logs = 2 * device.limits.log_bytes / 1024;
+  // One block for a copy, one back from the old flat.index: the log margin alone is enough.
+  free["/data"] = logs - 1;
+  const before = g.changes();
+  await assert.rejects(install(g, "0.2.0", []), /insufficient space on \/data/);
+  assert.equal(g.changes(), before);
+  assert.ok(g.state.running);
+  free["/data"] = logs;
+  assert.ok((await install(g, "0.2.0", [])).ok);
+});
+
+test("a failed start on a tight /vendor returns to the previous version within the checked space", async () => {
+  const g = goggles({ starts: (version) => version !== "0.2.0" });
   assert.ok((await install(g, "0.1.0", [])).ok);
-  g.g.systemInfo = orig;
+  const used = () => [...g.dev.files].filter(([f]) => f.startsWith("/vendor/")).reduce((n, [, e]) => n + Math.ceil(e.data.length / 4096), 0);
+  const start = used(), before = g.programs();
+  const free = { "/data": 100000, "/vendor": 0 } as Record<string, number>;
+  g.g.systemInfo = (async () => ({ disks: Object.entries(free).map(([mount, freeKb]) => ({ mount, freeKb })) })) as unknown as typeof g.g.systemInfo;
+  // 0.2.0 adds the analog mod (one block), and each replacement needs one more beside it.
+  free["/vendor"] = kb(1);
+  await assert.rejects(install(g, "0.2.0", ["analog"]), /insufficient space on \/vendor/);
+  assert.deepEqual(g.programs(), before);
+  free["/vendor"] = kb(2);
+  let peak = 0;
+  const run = g.svc, service = async () => ({ run: async (cmd: string) => {
+    if (cmd.startsWith("cp ")) peak = Math.max(peak, used() + 1 - start);   // the temporary copy
+    await run(cmd);
+  }, close: async () => {} });
+  const res = await install(g, "0.2.0", ["analog"], false, { service });
+  assert.deepEqual([res.ok, res.rolledBack, res.rollbackError], [false, true, undefined]);
+  assert.equal(kb(peak), free["/vendor"], "the return used all of what the check asked for, and no more");
 });

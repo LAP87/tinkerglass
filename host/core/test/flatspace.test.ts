@@ -1,41 +1,65 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkFlatSpace } from "../src/flatspace.ts";
+import { checkFlatSpace, type SpaceFile } from "../src/flatspace.ts";
 
-const file = (dest: string, bytes: number, kind: "vendor" | "data" = "vendor", sha256 = "new") =>
-  ({ dest, data: new Uint8Array(bytes), kind, sha256, mode: "0755" });
-const disk = (mount: string, freeKb: number) =>
-  ({ mount, device: "test", totalKb: 100, usedKb: 100 - freeKb, freeKb });
+const BLOCK = 4096, INDEX = "flat.index";
+/** A file of that many 4 KB blocks. */
+const file = (dest: string, blocks: number, kind: "vendor" | "data" = "vendor"): SpaceFile =>
+  ({ dest, data: new Uint8Array(blocks * BLOCK), kind });
+const disk = (mount: string, freeBlocks: number) =>
+  ({ mount, device: "test", totalKb: 1000, usedKb: 1000 - freeBlocks * 4, freeKb: freeBlocks * 4 });
 const quiet = () => {};
+/** The check with this much free (in blocks); no log margin, to see the files alone. */
+const check = (files: SpaceFile[], old: SpaceFile[], vendor: number, data: number, same: string[] = [], logBytes = 0) =>
+  checkFlatSpace(files, old, INDEX, [disk("/vendor", vendor), disk("/data", data)], logBytes, quiet, new Set(same));
 
 test("a first install reserves vendor files, one staging copy, index and log space", () => {
-  const files = [file("a", 1024), file("b", 2048), file("flat.index", 1, "data")];
-  const check = (v: number, d: number) => checkFlatSpace(files, [], [disk("/vendor", v), disk("/data", d)], 1024, quiet, new Set());
-  check(3, 4);
-  assert.throws(() => check(2, 4), /vendor.*3 KB/);
-  assert.throws(() => check(3, 3), /data.*4 KB/);
+  const files = [file("a", 1), file("b", 2), file("d", 1, "data"), file(INDEX, 1, "data")];
+  check(files, [], 3, 4, [], BLOCK);
+  assert.throws(() => check(files, [], 2, 4, [], BLOCK), /vendor.*12 KB/);
+  assert.throws(() => check(files, [], 3, 3, [], BLOCK), /data.*16 KB/);
 });
 
 test("updates skip identical programs but need room for the old and new copies during replacement", () => {
-  const same = file("same", 8192);
-  const old = [same, file("a", 2048, "vendor", "old"), file("removed", 4096)];
-  const files = [same, file("a", 3072), file("b", 2048)];
-  const check = (v: number) => checkFlatSpace(files, old, [disk("/vendor", v), disk("/data", 4)], 1024, quiet, new Set(["same"]));
-  check(3);
-  assert.throws(() => check(2), /vendor.*3 KB/);
-  assert.throws(() => checkFlatSpace([same], old, [disk("/vendor", 0)], 0, quiet, new Set()), /vendor/);
+  const same = file("same", 8);
+  const old = [same, file("a", 2), file("removed", 4)], files = [same, file("a", 3), file("b", 2)];
+  check(files, old, 5, 3, ["same"]);
+  // forward: 3 for a's copy, then 1 of growth + 2 for b; back: 3 of growth + 2 for the old a
+  assert.throws(() => check(files, old, 4, 3, ["same"]), /vendor.*20 KB/);
+  assert.throws(() => check([same], old, 0, 8), /vendor/);
+});
+
+test("a data file of the same size still needs room for its second copy", () => {
+  const files = [file("d", 3, "data")], old = [file("d", 3, "data")];
+  check(files, old, 0, 3);
+  assert.throws(() => check(files, old, 0, 2), /data.*12 KB/);
+});
+
+test("the way back needs the old files' copies on top of everything the update added", () => {
+  const files = [file("a", 1), file("new", 2)], old = [file("a", 6)];
+  check(files, old, 8, 6);
+  assert.throws(() => check(files, old, 7, 6), /vendor.*32 KB/);
+  assert.throws(() => check(files, old, 8, 5), /data.*24 KB/);
+  // a data file of a dropped mod is written again too, a /vendor one is still there
+  check([], [file("gone", 5)], 0, 0);
+  assert.throws(() => check([], [file("gone", 5, "data")], 0, 4), /data.*20 KB/);
 });
 
 test("missing mounts warn without borrowing capacity from a child mount", () => {
   const warnings: string[] = [];
-  checkFlatSpace([file("x", 1)], [], [disk("/data/media", 0)], 1024, (s) => warnings.push(s), new Set());
+  checkFlatSpace([file("x", 1)], [], INDEX, [{ ...disk("/data/media", 0) }], 1024, (s) => warnings.push(s), new Set());
   assert.equal(warnings.length, 2);
   assert.match(warnings.join(" "), /vendor.*data/);
 });
 
 test("replacing flat.index credits the old index removed before writes", () => {
-  const files = [file("flat.index", 2048, "data")];
-  const old = [file("flat.index", 2048, "data", "old")];
-  checkFlatSpace(files, old, [disk("/data", 1)], 1024, quiet, new Set());
-  assert.throws(() => checkFlatSpace(files, [], [disk("/data", 1)], 1024, quiet, new Set()), /data.*3 KB/);
+  const files = [file("d", 2, "data"), file(INDEX, 2, "data")], old = [file("d", 2, "data"), file(INDEX, 2, "data")];
+  check(files, old, 0, 0);
+  assert.throws(() => check(files, [], 0, 3), /data.*16 KB/);
+});
+
+test("small files count as whole blocks", () => {
+  const files = Array.from({ length: 5 }, (_, i): SpaceFile => ({ dest: `f${i}`, data: new Uint8Array(1), kind: "vendor" }));
+  check(files, [], 5, 1);
+  assert.throws(() => check(files, [], 4, 1), /vendor.*20 KB/);
 });
