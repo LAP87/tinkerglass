@@ -4,6 +4,8 @@ export interface SpaceFile { dest: string; data: Uint8Array; kind: "vendor" | "d
 
 /** Both partitions allocate whole blocks, which adds up over many small files. */
 const BLOCK = 4096;
+// tgc_log rotates before appending, only once the previous line crossed the limit.
+export const logReserve = (limit: number) => 2 * (Math.floor(limit / BLOCK) + 1) * BLOCK;
 const blocks = (f: SpaceFile | undefined) => Math.ceil((f?.data.length ?? 0) / BLOCK) * BLOCK;
 
 /** Peak extra bytes of an install and of the return to `previous` should the new version fail.
@@ -19,10 +21,28 @@ function flatPeaks(files: readonly SpaceFile[], previous: readonly SpaceFile[], 
   const write = (f: SpaceFile) => { copy(f.kind, blocks(f)); if (f.kind === "vendor") copy("data", blocks(f)); };
 
   const todo = files.filter((f) => f.dest !== index && !same.has(f.dest));
+  // A failed copy can leave one temporary file behind through rollback. Data is
+  // restored in full, but only earlier vendor replacements need copying back.
+  let restoreData = 0, restoreVendor = 0;
+  // Retrying a data path truncates its .part, so only earlier restores coexist with it.
+  const before = new Map<string, number>();
+  for (const f of previous) if (f.kind === "data") {
+    before.set(f.dest, restoreData);
+    restoreData = Math.max(restoreData, blocks(f));
+  }
+  const forward = (f: SpaceFile) => {
+    const size = blocks(f);
+    copy("data", size + (before.get(f.dest) ?? Math.max(restoreData, restoreVendor)));
+    if (f.kind === "vendor") {
+      copy("vendor", size + restoreVendor);
+      restoreVendor = Math.max(restoreVendor, blocks(old.get(f.dest)));
+    }
+    grow(f);
+  };
   for (const kind of ["data", "vendor"] as const)
-    for (const f of todo) if (f.kind === kind) { write(f); grow(f); }
+    for (const f of todo) if (f.kind === kind) forward(f);
   const newIndex = files.find((f) => f.dest === index);
-  if (newIndex) write(newIndex);
+  if (newIndex) copy("data", blocks(newIndex) + Math.max(restoreData, restoreVendor));
 
   // The way back starts from everything written above. It writes every data file again, but only
   // the /vendor files that were replaced.

@@ -425,14 +425,14 @@ test("a tight /data refuses an update whose data files have no room for their se
   assert.ok((await install(g, "0.1.0", [])).ok);
   const free = { "/data": 0, "/vendor": 100000 } as Record<string, number>;
   g.g.systemInfo = (async () => ({ disks: Object.entries(free).map(([mount, freeKb]) => ({ mount, freeKb })) })) as unknown as typeof g.g.systemInfo;
-  const logs = 2 * device.limits.log_bytes / 1024;
-  // One block for a copy, one back from the old flat.index: the log margin alone is enough.
-  free["/data"] = logs - 1;
+  const logs = 2 * (device.limits.log_bytes / 1024 + 4);
+  // The old index frees one block. A retained temporary beside a rollback copy needs one more.
+  free["/data"] = logs + 3;
   const before = g.changes();
   await assert.rejects(install(g, "0.2.0", []), /insufficient space on \/data/);
   assert.equal(g.changes(), before);
   assert.ok(g.state.running);
-  free["/data"] = logs;
+  free["/data"] = logs + 4;
   assert.ok((await install(g, "0.2.0", [])).ok);
 });
 

@@ -5,7 +5,7 @@
 import type { Backend, HostOpts } from "./backend.ts";
 import { device, type FirmwareInfo } from "./contract.ts";
 import { shq, shOk } from "./device.ts";
-import { checkFlatSpace } from "./flatspace.ts";
+import { checkFlatSpace, logReserve } from "./flatspace.ts";
 import { unchangedVendorFiles, installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
 import { bootUnconfirmed, Conn, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
@@ -123,7 +123,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
         const previousFiles = (previous ? [...previous.files, { dest: index, data: previous.index }] : [])
           .map((f) => ({ dest: f.dest, data: f.data, kind: f.dest.startsWith("/vendor/") ? "vendor" as const : "data" as const }));
         // The log keeps one rotated file beside the current one.
-        checkFlatSpace(flat.files, previousFiles, index, disks, 2 * device.limits.log_bytes, log, same);
+        checkFlatSpace(flat.files, previousFiles, index, disks, logReserve(device.limits.log_bytes), log, same);
         let written = false, wasArmed = false;
         const failed = async (error: string, more: object = {}) => ({ ok: false, plan, status: await c.status().catch(() => null), rolledBack: false, error, ...more });
         try {
