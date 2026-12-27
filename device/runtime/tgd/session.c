@@ -505,15 +505,15 @@ static int daemonize(void) {
         char c;
         close(fds[1]);
         ssize_t r = read(fds[0], &c, 1);   /* wait until the child left our session */
-        (void)r;
+        if (r != 1 || c != 'x') _exit(1);
         printf("started (pid %d)\n", (int)pid);
         fflush(stdout);
         _exit(0);
     }
     close(fds[0]);
-    setsid();
+    if (setsid() < 0) _exit(1);
     ssize_t w = write(fds[1], "x", 1);
-    (void)w;
+    if (w != 1) _exit(1);
     close(fds[1]);
     int nul = open("/dev/null", O_RDWR);
     if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
@@ -565,7 +565,6 @@ static int session(int boot, int detach, int handover) {
     const char *mode = boot ? "boot" : "start";
     char p[TGC_PATH_MAX], err[300];
 
-    if (detach && daemonize() < 0) return tgd_fail("cannot detach: %s", strerror(errno));
     int admission = tgd_lock_vendor(LOCK_SH | (boot ? LOCK_NB : 0));
     if (boot && admission < 0) { tgc_log('W', "tgd", "boot: install lock unavailable, leaving stock UI"); return 0; }
     if (admission < 0) return tgd_fail("cannot lock /vendor for session admission: %s", strerror(errno));
@@ -663,6 +662,9 @@ static int session(int boot, int detach, int handover) {
     runf(p, sizeof p, TG_FILE_POWER_REQ);
     unlink(p);
 
+    /* The child inherits session.lock. Once the caller sees started, an immediate
+     * Stop must find the lock held and its request must survive stale cleanup. */
+    if (detach && daemonize() < 0) return tgd_fail("cannot detach: %s", strerror(errno));
     long boot_attempts = -1;   /* boot: the count before this attempt */
     if (boot) {
 

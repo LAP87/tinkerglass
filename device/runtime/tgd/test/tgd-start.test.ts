@@ -159,6 +159,21 @@ describe("start", () => {
     await exited(c);
   });
 
+  test("Stop immediately after a detached start leaves the settling stock UI alone", () => {
+    const r = makeRoot();
+    installArmed(r);
+    r.env.TG_TEST_SETTLE_MS = "20000";
+    r.env.TG_TEST_STOCK_AGE_MS = "300";
+    const stale = join(r.dir, "data/tinkerglass/run/stop.req");
+    writeFileSync(stale, "stop\n");
+    assert.equal(tgd(r, "start", "--detach").detached, true);
+    assert.ok(!existsSync(stale));
+    assert.equal(tgd(r, "stop").ok, true);
+    assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /stop requested before the stock UI was stopped/);
+    assert.equal(read(r, "ui.log"), "");
+    assert.doesNotMatch(ctl(r), /ctl\.stop dji_glasses/);
+  });
+
   test("--detach returns at once and the session keeps running", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
