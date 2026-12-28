@@ -85,6 +85,8 @@
     "$launch": "Requests are files named <prefix><writer>-<pid>-<n>, one per request: written as .<name> and renamed into place; the reader takes one by renaming exactly that file away. launch: core.menu starts the entry (line: <entry or mod id> [args]). launch_after: tgd's, one id per line, started once the UI a reload brings up runs.",
     "launch": "menu/launch-",
     "launch_after": "launch.after-",
+    "$app_lock": "The flat layout's (Goggles N3): <prefix><entry id>, locked by core.menu for each program it starts, one byte at the offset of its pid, so that core.link knows what runs without looking at the process (tg_applock.h).",
+    "app_lock": "menu/app-",
     "settings_remember": "settings.remember",
     "bridge_log": "bridge.log",
     "screencast_lock": "bridge.lock",

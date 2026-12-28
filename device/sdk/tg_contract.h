@@ -91,6 +91,7 @@
 #define TG_FILE_SCREENCAP "display/screencap.bgra"
 #define TG_FILE_LAUNCH "menu/launch-"
 #define TG_FILE_LAUNCH_AFTER "launch.after-"
+#define TG_FILE_APP_LOCK "menu/app-"
 #define TG_FILE_SETTINGS_REMEMBER "settings.remember"
 #define TG_FILE_BRIDGE_LOG "bridge.log"
 #define TG_FILE_SCREENCAST_LOCK "bridge.lock"

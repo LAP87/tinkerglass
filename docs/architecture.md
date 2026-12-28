@@ -121,9 +121,11 @@ serves with SELinux enforcing, as `su`: it may not execute the programs in `/ven
 `tgd` below `/data/tinkerglass/current`, and it can't read whether the `/cache` trigger is planted
 (`boot_trigger` is absent from the status). A start and everything that writes `/cache` goes to
 `/vendor/tg_tgd` through `dji_services` ([flatsession.ts](../host/core/src/flatsession.ts)).
-Nor may it look at a program of the session (`/proc/<pid>/exe`): for a Launch and in the status the pid
-in the app's own `ready` counts there, so a Launch without `ready_timeout_ms` of an app that writes none
-can't be confirmed. A mod's stream comes to it the other way round (below, "Streams").
+Nor may it look at a program of the session (`/proc/<pid>`). So core.menu locks one byte of
+`run/menu/app-<entry id>` for each program it starts there, at the offset of its pid
+([tg_applock.h](../device/runtime/common/tg_applock.h)): a record lock outlives the exec and ends with the
+process, so for a Launch and in the status a pid counts when it holds one, and an old `ready` or another
+entry's program doesn't. A program has to stay in the process it was started in. A mod's stream comes to it the other way round (below, "Streams").
 
 There is one set of files on the N3, replaced in place ([flatinstall.ts](../host/core/src/flatinstall.ts)).
 `flat.index` is removed first and written last: without it `tgd` leaves the stock menu alone and

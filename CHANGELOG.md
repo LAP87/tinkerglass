@@ -147,7 +147,8 @@ Newest first.
   reloads its UI.
 - Background runs on the Goggles N3.
 - Launching an app from the PC and its byte stream (`StreamOpen`) work on the Goggles N3 with SELinux left
-  enforcing, for mods built with this SDK. A mod that falls behind keeps its stream there for up to 0.5 s:
+  enforcing, for mods built with this SDK. `core.menu` locks a file for each program it starts there, so that
+  the status and Launch know what runs. A mod that falls behind keeps its stream there for up to 0.5 s:
   their socket buffers are too small for a large video frame. A client that comes back before the mod is
   done with its last one is asked for again instead of failing at once (`openStream`).
 - The Goggles N3's menu no longer crashes within seconds of some starts, which left the stock menu without mods:

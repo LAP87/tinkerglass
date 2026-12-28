@@ -2,7 +2,7 @@
 // server a host runs over ADB is in the shell's domain (`su`), the mods are in `dji_services`, and the policy (01.00.0900)
 // refuses `su` three things that link.test.ts relies on: connecting to a mod's socket, reading /proc/<pid>/exe of its
 // process, signalling it. DENY answers the server like that. So here the mod connects (tg_stream.h with TG_FLAT), and Launch
-// and the status go by the pid in the mod's own `ready`.
+// and the status go by the lock core.menu takes for each program it starts (tg_applock.h).
 // Run: pnpm test (or tsx --test device/core/link/test/link-flat.test.ts); Linux and a C compiler (skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -23,7 +23,7 @@ const { after, before, describe, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BIN = tmpDir("link-flat-");
-const LINK = join(BIN, "tinkerglass_link"), MOD_STREAM = join(BIN, "mod_stream"), APP = join(BIN, "sleeper"), DENY = join(BIN, "deny.so");
+const LINK = join(BIN, "tinkerglass_link"), MOD_STREAM = join(BIN, "mod_stream"), APP = join(BIN, "sleeper"), START = join(BIN, "start"), DENY = join(BIN, "deny.so");
 const PROGRAM = "/vendor/tg_demo_app";             // where a mod's program is there (flatBinName)
 const OPEN_MS = device.limits.link_stream_open_ms, STALL_MS = device.limits.link_stream_stall_ms;
 const procs: ChildProcess[] = [];
@@ -41,6 +41,9 @@ before(() => {
     join(REPO, "device/core/link/test/mod_stream.c"), "-lpthread"], { stdio: "inherit" });
   writeFileSync(`${APP}.c`, "#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n");
   execFileSync("cc", ["-O1", "-o", APP, `${APP}.c`], { stdio: "inherit" });
+  // core.menu's child: takes the lock, then runs the program
+  writeFileSync(`${START}.c`, `#include "tg_applock.h"\nint main(int n, char **a) { (void)n; tg_applock_take(a[1]); execv(a[2], a + 2); return 127; }\n`);
+  execFileSync("cc", ["-O1", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-I", join(REPO, "device/runtime/common"), "-o", START, `${START}.c`], { stdio: "inherit" });
   writeFileSync(`${DENY}.c`, `#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -258,6 +261,14 @@ describe("core.link streams on the flat layout: the mod connects", { timeout: 60
   });
 });
 
+/** A program as core.menu starts it: with its entry's lock. Resolves once it runs. */
+async function startApp(r: Root, entry = "demo.app", program = PROGRAM) {
+  const app = spawn(START, [join(r.run, `${device.files.app_lock}${entry}`), join(r.dir, program)], { stdio: "ignore" });
+  procs.push(app);
+  await until(() => readFileSync(`/proc/${app.pid}/cmdline`, "utf8").startsWith(join(r.dir, program)), 2000, "the app");
+  return app;
+}
+
 /** core.menu's part: takes each request, starts the program and, `readyMs` later, writes its `ready`. */
 function playMenu(r: Root, readyMs?: number) {
   const apps: ChildProcess[] = [], dir = join(r.run, "menu");
@@ -266,7 +277,7 @@ function playMenu(r: Root, readyMs?: number) {
       const taken = join(dir, `.taken-${name}`);
       renameSync(join(dir, name), taken);
       unlinkSync(taken);
-      const app = spawn(join(r.dir, PROGRAM), [], { stdio: "ignore" });
+      const app = spawn(START, [join(r.run, `${device.files.app_lock}demo.app`), join(r.dir, PROGRAM)], { stdio: "ignore" });
       procs.push(app);
       apps.push(app);
       if (readyMs !== undefined) setTimeout(() => writeFileSync(join(r.run, "demo/ready"), `${app.pid}\n`), readyMs);
@@ -299,9 +310,53 @@ describe("core.link on the flat layout: Launch and the status", { timeout: 60_00
       const replaced = await l.launch({ entry: "demo", replace: true, readyTimeoutMs: 5000 });
       assert.equal(replaced.pid, apps[1].pid, "not the older one, which still runs and whose `ready` was there first");
       clearInterval(r.menu);
-      playMenu(r);                                   // one that never says ready
-      await assert.rejects(l.launch({ entry: "demo", replace: true, readyTimeoutMs: 300 }), refused(Code.FAILED, /demo\.app did not start, or was not ready after 300 ms/));
+      const silent = playMenu(r);                    // one that never says ready
+      await assert.rejects(l.launch({ entry: "demo", replace: true, readyTimeoutMs: 300 }), refused(Code.TIMEOUT, /demo\.app started \(pid \d+\) but was not ready after 300 ms/));
+      for (const a of [...apps, ...silent]) { a.kill("SIGKILL"); await exited(a); }
+      const quick = await l.launch({ entry: "demo" });   // without a wait: started is enough
+      assert.deepEqual({ code: quick.code, pid: quick.pid, ready: quick.ready }, { code: Code.OK, pid: silent[1].pid, ready: false });
     } finally { clearInterval(r.menu); }
+    await l.close();
+  });
+
+  test("an old `ready` whose pid another process has now is not the app", async () => {
+    const r = makeRoot(), { link: l } = await server(r);
+    const other = spawn(APP, [], { stdio: "ignore" });   // alive, and not one core.menu started
+    procs.push(other);
+    const app = await startApp(r);
+    app.kill("SIGKILL");                           // its lock goes with it; its file stays
+    await exited(app);
+    writeFileSync(join(r.run, "demo/ready"), `${other.pid}\n`);
+    assert.deepEqual((await l.status()).apps, [{ entry: "demo.app", label: "Demo", pid: 0, ready: false }]);
+    const apps = playMenu(r, 100);
+    try {
+      const started = await l.launch({ entry: "demo", readyTimeoutMs: 5000 });
+      assert.deepEqual({ code: started.code, pid: started.pid, ready: started.ready }, { code: Code.OK, pid: apps[0].pid, ready: true });
+    } finally { clearInterval(r.menu); }
+    await l.close();
+  });
+
+  test("a mod with two programs and one `ready`: each entry has its own", async () => {
+    const r = makeRoot(), second = "/vendor/tg_demo_settings", menu = join(r.dir, "data/tinkerglass/current/menu");
+    copyFileSync(APP, join(r.dir, second));
+    writeFileSync(menu, `${readFileSync(menu, "utf8")}demo.settings\t200\tSettings\t\t\t${second}\t\n`);
+    const { link: l } = await server(r), app = await startApp(r);
+    writeFileSync(join(r.run, "demo/ready"), `${app.pid}\n`);
+    const both = (pid: number, ready: boolean) => [{ entry: "demo.app", label: "Demo", pid: app.pid, ready: true }, { entry: "demo.settings", label: "Settings", pid, ready }];
+    assert.deepEqual((await l.status()).apps, both(0, false));
+    const settings = await startApp(r, "demo.settings", second);
+    assert.deepEqual((await l.status()).apps, both(settings.pid!, false), "it runs, and `ready` is the other's");
+    await l.close();
+  });
+
+  test("a program that ends during its start is said at once", async () => {
+    const r = makeRoot(), { link: l } = await server(r), apps = playMenu(r);
+    const dies = setInterval(() => apps.forEach((a) => a.kill("SIGKILL")), 200);
+    try {
+      const t0 = Date.now();
+      await assert.rejects(l.launch({ entry: "demo", readyTimeoutMs: 8000 }), refused(Code.FAILED, /demo\.app exited during its start/));
+      assert.ok(Date.now() - t0 < 2000, `after ${Date.now() - t0} ms`);
+    } finally { clearInterval(dies); clearInterval(r.menu); }
     await l.close();
   });
 });
