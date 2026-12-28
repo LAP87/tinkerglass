@@ -484,6 +484,7 @@ export class ControlLink {
         if (!left || !(e instanceof LinkError) || e.code !== Code.BUSY || this.streams.size >= contract.limits.link_streams_max) throw e;
       }
       await new Promise((go) => setTimeout(go, STREAM_RETRY_MS));
+      if (this.closed) throw new LinkError(`${what}: the link was closed`);
     }
     const ch = reply(r, "streamOpened")?.channel;
     if (!ch) throw new LinkError(`${what}: no channel in the answer`);

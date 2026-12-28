@@ -18,7 +18,7 @@ function fakeServer() {
   const answer = (m: ServerMessage) => push(frame(ServerMessage.encode(m).finish()));
   const sent: { channel: number; size: number; done: boolean }[] = [];
   const gates: (() => void)[] = [];
-  let hold = false;
+  let hold = false, busyOpens = 0;
   const pipe: Pipe = {
     async send(data) {
       for (const f of reader.push(data)) {
@@ -29,7 +29,10 @@ function fakeServer() {
         if (m?.$case === "hello") answer({ body: { $case: "welcome", value: { protocol: PROTOCOL, version: "test" } } });
         if (m?.$case !== "request") continue;
         const id = m.value.id, body = m.value.body;
-        if (body?.$case === "streamOpen")
+        if (body?.$case === "streamOpen" && busyOpens > 0) {
+          busyOpens--;
+          answer({ body: { $case: "response", value: { id, code: Code.BUSY, message: "busy", body: undefined } } });
+        } else if (body?.$case === "streamOpen")
           answer({ body: { $case: "response", value: { id, code: Code.OK, message: "", body: { $case: "streamOpened", value: { channel: CHANNEL } } } } });
         else answer({ body: { $case: "response", value: { id, code: Code.OK, message: "", body: undefined } } });
       }
@@ -47,6 +50,7 @@ function fakeServer() {
   return {
     link: new ControlLink(pipe), sent, push, answer,
     hold: (on: boolean) => { hold = on; },
+    busy: (n: number) => { busyOpens = n; },
     release: () => gates.shift()?.(),
   };
 }
@@ -175,4 +179,17 @@ test("a stream whose reader falls behind closes itself; the link keeps answering
   assert.match(await st.ended, /queued over \d+ MiB unread/);
   await s.link.journal("still here");
   assert.equal(s.link.lost, null);
+});
+
+test("a busy StreamOpen retry stops when the link is closed during the pause", async () => {
+  const s = fakeServer();
+  await s.link.hello(Role.CLI, "test", 500);
+  s.busy(1);
+  const before = s.sent.length;
+  const opening = s.link.openStream("demo");
+  for (let i = 0; i < 50 && s.sent.length < before + 1; i++) await tick();
+  await new Promise((ok) => setTimeout(ok, 20));   // the BUSY answer has put openStream in its pause
+  await s.link.close();
+  await assert.rejects(opening, /the link was closed/);
+  assert.equal(s.sent.length, before + 1, "no second StreamOpen after close");
 });
