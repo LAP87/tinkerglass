@@ -6,6 +6,15 @@ Newest first.
 
 ## Unreleased
 
+### Desktop app
+
+- tinkerglass as an app for Windows, macOS and Linux: the web app in a window of its own that connects by
+  itself, a tray icon if you want one, updates, and the `tg` command without Node.js
+  ([docs/desktop.md](docs/desktop.md)). The installers are part of every release. `pnpm tg desktop` starts it from a checkout.
+- Windows: `tg adb` and the desktop app work with the USB driver that DJI Assistant 2 installs, without replacing it.
+- When another program has the goggles' USB, the web app says so after a few seconds instead of retrying for a minute. The
+  desktop app also names it (on Linux) and can stop an adb server.
+
 ### Changed
 
 - Every install is permanent, for users and developers alike: temporary installs into RAM are gone.
@@ -46,6 +55,11 @@ Newest first.
 - The banners at the top of the page can be closed; the browser remembers which ones.
 - The mods page without goggles chooses platform and version apart, filters by platform, shows
   G3/N3 badges and screenshots, and sorts by stars by default.
+- The dev web app shows when a local checkout is newer than its installed build or was rebuilt, with the same
+  badge, Keep and Install buttons and "Update all" as for releases, and notices a rebuild while the page is open.
+- A mod's details open in a dialog over the catalogue, so the selection stays; a card describes the version
+  its dropdown shows.
+- After a lost connection the web app only picks up the same goggles again; others are a new Connect.
 - Mods installed from a local build are marked: an asterisk in `tg status` (`local` on each
   mod with `--json`), a Local badge in the web app.
 - The logs tab keeps a fixed height, stays at its newest line and colours warnings and errors.
@@ -73,6 +87,12 @@ Newest first.
   `TG_UI_POINT` and `TG_UI_CLICK` with the `tg_ui_pane` target under it.
 - [tg_stream.h](device/sdk/tg_stream.h) works on the Goggles N3: built for them, a mod connects to
   core.link instead of being connected to, with the same calls. A mod has to be built again for it.
+- [tg_contract.h](device/sdk/tg_contract.h) carries the public mod proxy's URL (`TG_MOD_PROXY`) and
+  the firmware matrix (`TG_FIRMWARE_BUILDS`: the build the goggles report, then its formal version,
+  per pair), next to the platform id `TG_PLATFORM`, so a mod on the goggles can check a release
+  against its `platforms` and `sdk` without a host.
+- An install built with an older SDK of the same major still commits and rolls back; a newer SDK
+  or another major is refused. A bundle's index names the bundle's SDK, not the host's.
 
 ### core.settings 1.9.0
 
