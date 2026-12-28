@@ -108,7 +108,9 @@
     "link_lock": "link/link.lock",
     "app_ready": "ready",
     "$stream_socket": "In a mod's run dir: a mod that offers a link stream listens there (tg_stream.h); core.link connects once per StreamOpen naming the mod and relays the stream's bytes both ways.",
-    "stream_socket": "stream.sock"
+    "stream_socket": "stream.sock",
+    "$stream_pipe": "The flat layout's (Goggles N3) in place of stream_socket: under its enforcing policy the mod has to connect. A named pipe the mod reads; core.link writes the name of an abstract socket of its own into it, once per StreamOpen (tg_stream.h).",
+    "stream_pipe": "stream.pipe"
   },
   "labels": {
     "exec": "u:object_r:dji_services_exec:s0",
@@ -191,6 +193,7 @@
     "link_stream_buffer": 1048576,
     "link_stream_recv_max": 4194304,
     "link_stream_open_ms": 2000,
+    "link_stream_stall_ms": 500,
     "menu_entries": 32,
     "settings_fields": 32,
     "settings_strings": 6,

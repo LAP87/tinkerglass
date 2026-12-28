@@ -28,8 +28,8 @@
  * commit; its line is the answer's message, its log lines are Progress events while it runs.
  * Events: a subscriber hears when the session's state or a mod's settings changed, and gets the
  * log's new lines (an event thread per interface looks twice a second). Streams: a client's byte
- * streams to a mod that listens on run/<mod>/stream.sock (tg_stream.h), on channels 1-255 of its
- * connection.
+ * streams to a mod that listens on run/<mod>/stream.sock (tg_stream.h; on the Goggles N3 the mod
+ * connects), on channels 1-255 of its connection.
  *
  * Each interface (and the --socket client) is a connection of its own. Per connection: a reader
  * (opens the two endpoint files, ep1 host to goggles and ep2 goggles to host, tg-usbd holds ep0;
@@ -131,7 +131,8 @@ static int load_entries(entry *e, int max) {
         char *dot = strrchr(x->mod, '.');          /* mod id: the entry id before its last '.' */
         if (dot) *dot = 0;
         snprintf(x->label, sizeof x->label, "%s", field[2]);
-        snprintf(x->run, sizeof x->run, "%s/%s", dir, field[5]);
+        if (field[5][0] == '/') tgc_path(x->run, sizeof x->run, field[5]);   /* flat /vendor exec (N3) */
+        else snprintf(x->run, sizeof x->run, "%s/%s", dir, field[5]);
     }
     fclose(f);
     return n;
@@ -152,6 +153,14 @@ static int runs(pid_t pid, const char *run) {
     if (k <= 0) return 0;
     exe[k] = 0;
     return !strcmp(exe, run);
+}
+
+/* Is pid alive, but not for this process to look at? Under enforcing (the N3) that is every program of
+ * the session to the ADB shell's `su`: `runs` says no, and only the mod's own word is left (`ready`). */
+static int hidden(pid_t pid) {
+    char p[64], exe[8];
+    snprintf(p, sizeof p, "/proc/%d/exe", (int)pid);
+    return pid > 0 && readlink(p, exe, sizeof exe) < 0 && errno == EACCES;
 }
 
 /* The parent of pid (field 4 of /proc/<pid>/stat, after the command that may hold spaces and parentheses); 0 if unknown. */
@@ -265,7 +274,8 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "the arguments are too long");
         goto out;
     }
-    pid_t old = find_pid(x->run, 0);
+    pid_t old = find_pid(x->run, 0), was = ready_pid(x->mod);
+    if (!old && hidden(was)) old = was;
     if (old && !l->replace) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_ALREADY_RUNNING, "%s is already running (pid %d)", x->id, (int)old);
         r->which_body = tinkerglass_control_v1_Response_launch_tag;
@@ -299,7 +309,7 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
         pid_t p = find_pid(x->run, skip);
         if (p) seen = p;
         pid_t rp = ready_pid(x->mod);
-        if (rp > 0 && rp != old && runs(rp, x->run)) {
+        if (rp > 0 && rp != old && (runs(rp, x->run) || hidden(rp))) {
             r->which_body = tinkerglass_control_v1_Response_launch_tag;
             r->body.launch.pid = (uint32_t)rp;
             r->body.launch.ready = true;
@@ -326,7 +336,11 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
         r->which_body = tinkerglass_control_v1_Response_launch_tag;
         r->body.launch.pid = (uint32_t)seen;
     } else {
+#ifdef TG_FLAT
+        set_msg(r, tinkerglass_control_v1_Code_CODE_FAILED, "%s did not start, or was not ready after %u ms", x->id, wait ? (unsigned)wait : 3000);
+#else
         set_msg(r, tinkerglass_control_v1_Code_CODE_FAILED, "%s did not start", x->id);
+#endif
     }
     lg('W', "%s", r->message);
 out:
@@ -351,9 +365,9 @@ static void do_status(response *r) {
         tinkerglass_control_v1_App *a = &s->apps[s->apps_count++];
         snprintf(a->entry, sizeof a->entry, "%s", e[i].id);
         snprintf(a->label, sizeof a->label, "%s", e[i].label);
-        pid_t pid = pids[i];
+        pid_t rp = ready_pid(e[i].mod), pid = pids[i] ? pids[i] : hidden(rp) ? rp : 0;
         a->pid = (uint32_t)pid;
-        a->ready = pid && ready_pid(e[i].mod) == pid;
+        a->ready = pid && rp == pid;
     }
     pthread_mutex_unlock(&g_launch_mu);
 }

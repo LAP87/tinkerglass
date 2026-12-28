@@ -107,6 +107,7 @@
 #define TG_FILE_LINK_LOCK "link/link.lock"
 #define TG_FILE_APP_READY "ready"
 #define TG_FILE_STREAM_SOCKET "stream.sock"
+#define TG_FILE_STREAM_PIPE "stream.pipe"
 
 #define TG_LABEL_EXEC "u:object_r:dji_services_exec:s0"
 #define TG_LABEL_LIB "u:object_r:vendor_file:s0"
@@ -185,6 +186,7 @@
 #define TG_LIMIT_LINK_STREAM_BUFFER 1048576
 #define TG_LIMIT_LINK_STREAM_RECV_MAX 4194304
 #define TG_LIMIT_LINK_STREAM_OPEN_MS 2000
+#define TG_LIMIT_LINK_STREAM_STALL_MS 500
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6
