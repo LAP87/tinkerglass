@@ -56,11 +56,10 @@ static inline int tg_stream_path(const char *mod, char *out, size_t n) {
 
 /* What core.link writes into the pipe for one stream: the name of an abstract socket, the rest zero.
  * One write and one read each, so a record is never seen in part. */
-#define TG_STREAM_NAME 64
 
 /* An abstract socket's address (nothing on disk); returns its length. */
 static inline socklen_t tg_stream_address(const char *name, struct sockaddr_un *a) {
-    size_t n = strnlen(name, TG_STREAM_NAME);
+    size_t n = strnlen(name, TG_LIMIT_LINK_STREAM_NAME);
     memset(a, 0, sizeof *a);
     a->sun_family = AF_UNIX;
     memcpy(a->sun_path + 1, name, n);
@@ -91,7 +90,7 @@ static inline int tg_stream_accept(int fd, int timeout_ms) {
         int r = poll(&p, 1, timeout_ms < 0 ? -1 : left > 0 ? (int)left : 0);
         if (r == 0) errno = ETIMEDOUT;
         if (r <= 0) return -1;
-        char name[TG_STREAM_NAME];
+        char name[TG_LIMIT_LINK_STREAM_NAME];
         ssize_t n = read(fd, name, sizeof name);
         if (n < 0 && errno != EAGAIN && errno != EINTR) return -1;
         if (n != (ssize_t)sizeof name) continue;

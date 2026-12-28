@@ -164,7 +164,7 @@ static int mod_connects(const char *path) {
         if (errno == ENXIO) errno = ECONNREFUSED;
         return -1;
     }
-    char name[TG_STREAM_NAME] = "";
+    char name[TG_LIMIT_LINK_STREAM_NAME] = "";
     uint64_t id;
     struct sockaddr_un a;
     int c = -1, e = 0, ls = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
