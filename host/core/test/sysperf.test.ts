@@ -80,6 +80,8 @@ type Opts = {
   slowArmMs?: number;
   commandCode?: number;
   hangCleanup?: string;
+  failMove?: boolean;
+  failOutputCheck?: boolean;
 };
 
 /** A root-ADB device with an in-memory filesystem and a simulated sys_perf service loop. */
@@ -127,6 +129,7 @@ function fakeDevice(opts: Opts = {}) {
       const test = /^test -([fe]) ('[^']*')$/.exec(cmd);
       if (test) {
         const path = unquote(test[2]);
+        if (opts.failOutputCheck && test[1] === "f" && path.includes(".out.")) throw new Error("ADB shell dropped during output check");
         if (opts.hangReady && test[1] === "f" && path.endsWith(".ready")) return new Promise<ShellResult>(() => {});
         if (path.endsWith(".ready")) {
           readyPolls++;
@@ -141,6 +144,7 @@ function fakeDevice(opts: Opts = {}) {
       }
       const mv = /^mv -f ('[^']*') ('[^']*')$/.exec(cmd);
       if (mv) {
+        if (opts.failMove) throw new Error("ADB shell dropped during mv");
         const from = unquote(mv[1]), to = unquote(mv[2]);
         const data = files.get(from);
         if (!data) return { out: "No such file", code: 1 };
@@ -270,6 +274,29 @@ test("openSysPerfService reports a nonzero service command and lets later comman
     await ch.run("ok");
   } finally {
     await ch.close();
+  }
+});
+
+test("openSysPerfService stops sending commands after a send or output failure", async () => {
+  for (const failure of ["failMove", "failOutputCheck"] as const) {
+    const opts: Opts = {};
+    const { dev, files } = fakeDevice(opts);
+    const ch = await openSysPerfService(dev, N3_1500, { pollMs: 1, timeoutMs: 500 });
+    try {
+      opts[failure] = true;
+      const message = failure === "failMove"
+        ? /ADB shell dropped during mv/
+        : /ADB shell dropped during output check/;
+      await assert.rejects(ch.run("ok"), message);
+      const before = { commands: dev.commands.length, pushes: dev.pushes.length };
+      await assert.rejects(ch.run("ok"), message);
+      assert.equal(dev.commands.length, before.commands, `${failure}: no shell command after failure`);
+      assert.equal(dev.pushes.length, before.pushes, `${failure}: no push after failure`);
+    } finally {
+      opts[failure] = false;
+      await ch.close();
+    }
+    assert.equal([...files.keys()].some((k) => k.endsWith(".ready")), false, `${failure}: close still cleans up`);
   }
 });
 

@@ -220,20 +220,26 @@ function createFileChannel(dev: Device, base: string, pollMs: number): LocalChan
   const outPrefix = `${base}.out.`;
   let seq = 0;
   let closed = false;
+  let broken: Error | null = null;
   let tail: Promise<unknown> = Promise.resolve();
 
   async function runRaw(cmd: string, timeoutMs = 60_000): Promise<ShellResult> {
     if (closed) throw new Error("the dji_services shell is closed");
+    if (broken) throw broken;
 
     const deadline = Date.now() + timeoutMs;
     const nonce = nextCommandNonce(++seq);
     const outPath = `${outPrefix}${nonce}`;
     const tmpIn = `${base}.in.${nonce}.tmp`;
-
-    await sendCommand(dev, tmpIn, inPath, nonce, cmd, deadline, timeoutMs);
-
     const waitTimeout = `the dji_services shell did not answer within ${Math.round(timeoutMs / 1000)} s`;
-    await waitForOutputFile(dev, outPath, deadline, pollMs, waitTimeout);
+
+    try {
+      await sendCommand(dev, tmpIn, inPath, nonce, cmd, deadline, timeoutMs);
+      await waitForOutputFile(dev, outPath, deadline, pollMs, waitTimeout);
+    } catch (error) {
+      broken = error instanceof Error ? error : new Error(String(error));
+      throw error;
+    }
 
     const raw = await bounded(dev.pull(outPath), Math.max(1000, deadline - Date.now()), waitTimeout);
     await removeFile(dev, outPath);
