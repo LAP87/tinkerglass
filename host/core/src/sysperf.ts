@@ -336,7 +336,8 @@ export async function openSysPerfService(dev: Device, fw: FirmwareInfo, opts: Sy
   }
 
   const log = opts.log ?? (() => undefined);
-  const timeoutMs = opts.timeoutMs ?? 120_000;
+  // The stock monitor is log-rotation paced; one live N3 start took 117 s on 2026-12-29.
+  const timeoutMs = opts.timeoutMs ?? 240_000;
   const openDeadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(0, openDeadline - Date.now());
 
