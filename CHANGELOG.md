@@ -119,11 +119,14 @@ Newest first.
   next version. The old copy of the mod in this repository is gone.
 - `tg run <mod>` works without the goggles for the mods of tinkerglass-org: it takes the version that ran last or the latest
   release, so watching Screen Cast over the network needs no USB.
-- `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK
-  ranges, N3 source rules (hard-coded paths, SELinux/kernel-memory access, `/vendor` writes,
-  data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
-  preload exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable
-  `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+- `tg dev check`: static N3 (`01.00.0900` and `01.00.1500`), Goggles 2 (`zv900`) and G3 compatibility
+  checker for mods — manifest platform/SDK ranges, N3 source rules (hard-coded paths,
+  SELinux/kernel-memory access, `/vendor` writes, data-tree exec, USB mode, G3 symbols), Goggles 2
+  rules (data-only layout, vendor writes, SELinux switch, boot trigger, USB mode, G3
+  symbols/EW-UI/input/runtime-owned state, `core.link` unavailable, `core.hub` GFLY IMU available,
+  and exact verified firmware range) and built ELF artifacts (architecture, dependencies, preload
+  exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable `COMPAT_RULES`
+  API ([docs/mods.md](docs/mods.md)).
 - `requires` in a mod's source may name platforms (`"network": { "zv902": "^0.3.0" }`): the others do not
   need that mod. The build resolves it; bundles and archives keep plain ranges ([docs/mods.md](docs/mods.md)).
 - A platform in `contract/firmware.json` may give its own `liveview` and `liveview_clean` values: the
@@ -133,6 +136,11 @@ Newest first.
   about what it installs.
 - `tg dev snap` saves the display's own output in the 1080p mode, so it shows exactly what the panel
   shows; in the 720p camera mode it still blends the layers itself, and says so.
+- Goggles 2 (`zv900`) contract facts for the compatibility checker (static profile only; G2
+  runtime/install support is deferred): data-only install layout, `/data/tinkerglass/current`,
+  boot-marker/mute-sound paths, `dji.audio_service` and `keys_g2`; only firmware
+  `01.12.0000`/build `10.00.81.84` is listed as the verified G2 build. A `data` install layout
+  selects a refusing stub backend with no USB or rollback support until the runtime lands.
 
 ### Goggles N3
 

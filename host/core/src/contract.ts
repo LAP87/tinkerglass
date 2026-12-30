@@ -60,6 +60,7 @@ interface PlatformFirmware {
   /** the badge of the mods page, e.g. "G3" */
   short?: string;
   latest: string | null;
+  install?: "vendor_flat" | "data";
   install_flat?: FlatInstallConfig;
   selinux_policy?: SelinuxPolicyConfig;
   selinux_state?: string[];
@@ -137,8 +138,8 @@ export interface FirmwareInfo {
   dcs: DcsConfig | null;
   selinuxState: string[];
   selinuxEnforceOffset: number;
-  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id>; "vendor_flat" = flat /vendor files on enforcing goggles (zv300 up to 01.00.0900) */
-  installLayout: "versioned" | "vendor_flat";
+  /** "versioned" = tgd swaps /vendor/tinkerglass/v<version>-<id> (zv902, zv300 01.00.1500); "vendor_flat" = flat /vendor files on enforcing goggles (zv300 01.00.0900); "data" = Goggles 2 data-only layout (static compatibility profile; runtime not implemented in this build) */
+  installLayout: "versioned" | "vendor_flat" | "data";
   /** how goggles without a known selinuxState become permissive; null on the others and on the flat layout, which runs enforcing */
   policy: SelinuxPolicyConfig | null;
   /** the flat layout, where installLayout says so */
@@ -166,6 +167,7 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
   const p = platforms[platform];
   const e = version ? p?.firmware[version] : undefined;
   const flat = e?.install === "vendor_flat" ? flatLayoutOf(platform) : null;
+  const data = p?.install === "data";
   return {
     platform,
     version,
@@ -179,8 +181,8 @@ export function firmwareInfo(version: string | null, platform: string = targetPl
     dcs: p?.dcs ?? null,
     selinuxState: p?.selinux_state ?? [],
     selinuxEnforceOffset: firmware.selinux_enforce_offset,
-    installLayout: flat ? "vendor_flat" : "versioned",
-    policy: flat ? null : p?.selinux_policy ?? null,
+    installLayout: flat ? "vendor_flat" : data ? "data" : "versioned",
+    policy: flat || data ? null : p?.selinux_policy ?? null,
     flat,
     bootStart: e?.boot_start === true,
     bootStartNote: e ? e.boot_start_note : "untested firmware",
