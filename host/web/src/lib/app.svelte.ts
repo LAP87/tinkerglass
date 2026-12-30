@@ -13,13 +13,13 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { requireBundleFor, readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
+import { g2FirmwareInfoFromBuild, g2Root, platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
 import { sleep } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
 import { backendOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
 import { canSwitch, enterUsbMode, maybeEnterUsbMode, type SessionOpts, type SessionResult } from "#core/install.ts";
-import { StaysEnforcing } from "#core/selinux.ts";
+import { StaysEnforcing, platformUnsupported } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
 import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import type { UsbHolders } from "#core/desktop.ts";
@@ -57,11 +57,11 @@ export const localMods: { id: string; directory: string }[] =
   import.meta.env?.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
 export const localModIds = localMods.map(({ id }) => id);
 
-export type Screen = "start" | "connecting" | "install" | "marketplace" | "working" | "overview";
+export type Screen = "start" | "connecting" | "install" | "marketplace" | "working" | "overview" | "unsupported";
 /** where a connect is: enabling ADB over DUML, waiting for the goggles to come back, reading */
 export type ConnectStage = "usb" | "waiting" | "reading";
 /** Shown while `writeUnknown`: a commit ended without its answer. */
-export const WRITE_UNKNOWN = "The install's write to /vendor was not confirmed, so the goggles may still be writing. Do not switch them off or unplug them; check the status before anything else (this note goes once it shows /vendor read-only).";
+export const WRITE_UNKNOWN = "The install's write was not confirmed, so the goggles may still be writing. Do not switch them off or unplug them; check the status before anything else (this note goes once the status confirms the install).";
 
 /** set once the user accepted the risk dialog in this browser; a new key asks everyone again */
 const RISKS_KEY = "tg.risks.v1";
@@ -148,6 +148,8 @@ class App {
   /** Allow untrusted mods for this page session only. */
   allowUntrusted = $state(false);
   needClick = $state(false);
+  /** Goggles 2 root-ADB marker created: the goggles need a power-cycle before ADB appears */
+  powerCycle = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */
   lost = $state(false);
@@ -219,14 +221,14 @@ class App {
    *  need the tinkerglass mode, which only a power-on start enters by itself. */
   get usbStock(): boolean {
     const u = this.status?.usb;
-    return !!u && u.enabled && !u.active && !u.restart && !this.link && !!this.status?.installed;
+    return this.backend.usbMode && !!u && u.enabled && !u.active && !u.restart && !this.link && !!this.status?.installed;
   }
   /** A boot.rc with another USB layout still loaded (an update without a restart): the switch
    *  waits for the next restart. Shown with the control link up too: the previous layout's mode
    *  can carry it. */
   get usbRestart(): boolean {
     const u = this.status?.usb;
-    return !!u?.restart && u.enabled && !u.active && !!this.status?.installed;
+    return this.backend.usbMode && !!u?.restart && u.enabled && !u.active && !!this.status?.installed;
   }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
 
@@ -415,6 +417,27 @@ class App {
   private setFw(fw: FirmwareInfo | null) {
     this.fw = fw;
     connection.fw = fw;
+    if (this.g) this.g.firmware = fw ?? undefined;
+  }
+
+  /** Firmware from the status' build identity (a control link's status, or a reconnect). */
+  private fwFromStatus(s: TgdStatus | null): FirmwareInfo | null {
+    const build = s?.build?.current;
+    if (!build) return null;
+    const platform = detectPlatform(build) ?? this.fw?.platform ?? targetPlatform();
+    return platform === g2Root.platform
+      ? g2FirmwareInfoFromBuild(build)
+      : firmwareInfo(firmwareFromBuild(build, platform), platform);
+  }
+
+  /** Update `fw` from a status; returns true when the goggles are a model/build this build only reads. */
+  private updateFwFromStatus(s: TgdStatus | null): boolean {
+    const next = this.fwFromStatus(s);
+    if (next && (!this.fw || next.platform !== this.fw.platform || next.version !== this.fw.version ||
+        next.build !== this.fw.build || next.platformSupported !== this.fw.platformSupported))
+      this.setFw(next);
+    else if (this.fw && this.g && this.g.firmware !== this.fw) this.g.firmware = this.fw;
+    return !!(this.fw && this.fw.platformSupported === false);
   }
 
   // ---- the control link ------------------------------------------------------------------
@@ -436,6 +459,11 @@ class App {
       const d = await this.connectAdb();
       if (this.disconnected) { await d.close().catch(() => {}); return; }
       this.adopt(d);
+      if (this.fw && this.fw.platformSupported === false) {
+        this.status = null;
+        this.screen = "unsupported";
+        return;
+      }
       const status = await this.adbStatus(d);
       if (!this.disconnected) this.status = status;
     } catch (e) {
@@ -550,7 +578,7 @@ class App {
       }
       link.onEvent((e) => this.onLinkEvent(link, e));
       await link.subscribe([Topic.STATUS, Topic.CONFIG]);
-      return (this.g = new LinkGoggles(link, "adb"));
+      return (this.g = new LinkGoggles(link, "adb", dev.firmware));
     })();
     this.adbG = mine;
     mine.p.catch(() => { if (this.adbG === mine) this.adbG = null; });
@@ -656,6 +684,11 @@ class App {
     try {
       await this.openLink(d);
       this.status = await this.g!.status();
+      if (this.updateFwFromStatus(this.status)) {
+        this.status = null;
+        this.screen = "unsupported";
+        return;
+      }
     } catch (e) {
       await this.closeLink();
       if (e instanceof InterfaceBusy) {
@@ -686,6 +719,7 @@ class App {
     this.disconnected = false;
     this.lost = false;
     this.needClick = false;
+    this.powerCycle = false;
     try {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;
@@ -705,6 +739,12 @@ class App {
         });
         this.connectWait = null;
         this.setFw(r.alreadyEnabled ? null : r.firmware);
+        if (r.needsPowerCycle) {
+          this.screen = "start";
+          this.powerCycle = true;
+          this.log("root ADB is prepared on the Goggles 2; power them off and on, then choose them again");
+          return;
+        }
         // the goggles picked just now may be in the tinkerglass mode
         if (r.alreadyEnabled && await this.tryLink()) return;
         this.stage = "waiting";
@@ -751,6 +791,7 @@ class App {
   /** Second click after enabling (some systems need a fresh permission). */
   pickDevice = () => this.guard("Connecting", async () => {
     this.linkBusy = null;
+    this.powerCycle = false;
     this.dev = await WebAdbDevice.connect(true, undefined, this.fw?.platform);
     this.needClick = false;
     this.screen = "connecting";
@@ -775,6 +816,11 @@ class App {
     }
     connection.connected = true;
     this.clock = null;   // maybe other goggles
+    if (this.updateFwFromStatus(this.status)) {
+      this.status = null;
+      this.screen = "unsupported";
+      return true;
+    }
     this.startHealth();
     if (!this.fw?.version && this.status?.build.current) {
       const platform = this.fw?.platform ?? detectPlatform(this.status.build.current) ?? targetPlatform();
@@ -831,22 +877,32 @@ class App {
     this.log(`connected (${dev.label})`);
     connection.connected = true;
     this.clock = null;   // maybe other goggles
-    this.startHealth();
     this.noteFw(dev);
+    if (this.fw && this.fw.platformSupported === false) {
+      this.setFw(this.fw);
+      this.status = null;
+      this.screen = "unsupported";
+      return;
+    }
+    this.startHealth();
     const g = await this.overAdb(dev);
     this.status = await g.status();
     this.screen = this.status?.installed ? "overview" : "install";
   }
 
   refresh = async () => {
-    if (await this.readStatus() && this.status?.vendor_ro === true) this.writeUnknown = false;
+    if (await this.readStatus() && (this.backend.kind === "data" || this.status?.vendor_ro === true)) this.writeUnknown = false;
   };
 
   /** The warning's "Check status": only a status just read from the goggles lifts it. */
   checkWrite = async () => {
     try {
       if (!(await this.readStatus())) throw new Error("not connected to the goggles: connect them first");
-      if (this.status?.vendor_ro !== true) throw new Error("/vendor is not reported read-only yet: wait a moment and check again");
+      const dataOnly = this.backend.kind === "data";
+      const notConfirmed = dataOnly
+        ? "the install is not confirmed yet: wait a moment and check again"
+        : "/vendor is not reported read-only yet: wait a moment and check again";
+      if (!(dataOnly || this.status?.vendor_ro === true)) throw new Error(notConfirmed);
       this.writeUnknown = false;
       this.writeCheckError = null;
     } catch (e) {
@@ -900,6 +956,7 @@ class App {
    *  coming back on USB, or the Reconnect button, picks it up again. */
   private async healthTick() {
     if (this.busy || this.disconnected || this.lost || this.restoring || !this.usb) return;
+    if (this.screen === "unsupported" || (this.fw && this.fw.platformSupported === false)) return;
     // with neither a link nor ADB there is nothing to ask: findLink is re-opening the link
     if (!this.link && !this.dev) return;
     const ask = async () => {
@@ -977,6 +1034,12 @@ class App {
           this.status = status;
           this.lost = false;
           this.healthFails = 0;
+          if (this.updateFwFromStatus(this.status)) {
+            this.status = null;
+            this.screen = "unsupported";
+            this.log("reconnected (read-only)");
+            return true;
+          }
           this.log("the control link is back");
           return true;
         } catch (e) { /* the mods are not running: ADB reads the status */
@@ -995,6 +1058,13 @@ class App {
       this.status = status;
       this.lost = false;
       this.healthFails = 0;
+      if (this.fw && this.fw.platformSupported === false) {
+        this.status = null;
+        this.screen = "unsupported";
+        this.log("reconnected over ADB (read-only)");
+        return true;
+      }
+      this.status = await this.adbStatus(this.dev!);
       this.log("reconnected over ADB");
       return true;
     } catch (e) {
@@ -1026,7 +1096,7 @@ class App {
   }
 
   private previewSnapshot(goggles: LinkGoggles): Promise<InstalledMods | null> {
-    return readInstalledMods(goggles);
+    return readInstalledMods(goggles, this.fw);
   }
 
   /** ADB that ensureGoggles took for the marketplace page because no way to the goggles was up. */
@@ -1169,6 +1239,7 @@ class App {
     const overLink = canSwitch(this.status);
     return this.guard(opts.downgrade ? "Downgrading" : update ? "Updating" : "Installing", () => this.changing(overLink, async (g0) => {
       const fw = this.fw ?? firmwareInfo(null);
+      if (this.fw && this.fw.platformSupported === false) throw new Error(platformUnsupported(this.fw));
       if (fw.status !== "supported" && !this.fwAccepted && !(await this.askFirmware(fw, "install"))) return;
       const snapshot = await this.previewSnapshot(g0);
       const confirmed = opts.marketplace;
@@ -1225,7 +1296,7 @@ class App {
             p.upload.done = d;
             p.upload.total = t;
           },
-          usbSwitch: true,
+          usbSwitch: this.backend.usbMode,
           bootStartWanted: () => !this.bootOffRequested,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           // the mods run: show the overview while tgd's check finishes in the background
@@ -1318,7 +1389,12 @@ class App {
 
   /** The firmware of the goggles on ADB, also when the last connection was to other goggles. */
   private noteFw(d: WebAdbDevice) {
-    if (!this.fw?.version || (d.firmware && d.firmware.platform !== this.fw.platform)) this.setFw(d.firmware ?? this.fw);
+    const f = d.firmware ?? this.fw;
+    if (!f) return;
+    if (!this.fw || f.platform !== this.fw.platform || f.version !== this.fw.version ||
+        f.build !== this.fw.build || f.platformSupported !== this.fw.platformSupported)
+      this.setFw(f);
+    else if (this.g && this.g.firmware !== this.fw) this.g.firmware = this.fw;
   }
 
   /** the goggles' clock when it was last read or set; null: not known */
@@ -1334,6 +1410,7 @@ class App {
    *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
    *  browser already has access to, and the page reconnects (the link once the mods run). */
   switchUsb = () => this.guard("Switching USB", async () => {
+    if (!this.backend.usbMode) throw new Error(`the tinkerglass USB mode is not available on the ${platformName(this.fw?.platform ?? "")}`);
     await this.changing(false, (g) => enterUsbMode(g, this.session()));
     await this.refresh();
   });
@@ -1418,7 +1495,8 @@ class App {
   /** Mods to preselect: what is installed, else the bundle's defaults. */
   selection(): string[] {
     const inst = (this.status?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id);
-    return inst.length ? inst : this.bundle ? defaultSelection(this.bundle, this.fw?.platform) : [];
+    return inst.length ? inst : this.bundle
+      ? defaultSelection(this.bundle, this.fw ? { platform: this.fw.platform, firmware: this.fw.version } : undefined) : [];
   }
 
   /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and
@@ -1428,6 +1506,8 @@ class App {
     this.disconnected = true;
     this.deviceQuestion?.answer(false);   // as "Stop here": the connect waiting on it ends
     this.linkBusy = null;
+    this.powerCycle = false;
+    this.needClick = false;
     clearInterval(this.healthTimer);
     this.healthTimer = undefined;
     this.healthFails = 0;

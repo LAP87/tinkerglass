@@ -6,9 +6,9 @@ import { copyFileSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, flatVariant, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { flatLayoutOf, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
+import { firmwareInfo, flatLayoutOf, KNOWN_PLATFORMS, targetPlatform, versionRoot, type FlatInstallConfig } from "../../core/src/contract.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
-import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, supportsPlatform, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
@@ -154,10 +154,13 @@ export function discoverMods(root: string, platform = targetPlatform()): { dir: 
  * carried mod requires comes with it, or the bundle could not be installed. */
 export function modsForBuild<T extends { manifest: Manifest }>(
   mods: T[],
-  opts: { only?: string[]; experimental?: boolean; localIds?: string[] } = {},
+  opts: { only?: string[]; experimental?: boolean; localIds?: string[]; platform?: string } = {},
 ): T[] {
-  const byId = new Map(mods.map((m) => [m.manifest.id, m.manifest]));
-  const carried = new Set( mods.filter(({ manifest }) =>
+  const platform = opts.platform ?? targetPlatform();
+  const fits = (manifest: Manifest) => manifest.schema !== 3 || !manifest.platforms || supportsPlatform(manifest, platform);
+  const candidates = mods.filter(({ manifest }) => fits(manifest));
+  const byId = new Map(candidates.map((m) => [m.manifest.id, m.manifest]));
+  const carried = new Set( candidates.filter(({ manifest }) =>
     (isCore(manifest.id) || !isAlpha(manifest) || !!opts.experimental ||
       !!opts.only?.includes(manifest.id) || !!opts.localIds?.includes(manifest.id)) &&
     (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id))).map((m) => m.manifest.id));
@@ -166,7 +169,7 @@ export function modsForBuild<T extends { manifest: Manifest }>(
     for (const r of m ? requiredIds(m) : []) if (!carried.has(r)) { carried.add(r); add(r); }
   };
   for (const id of [...carried]) add(id);
-  return mods.filter((m) => carried.has(m.manifest.id));
+  return candidates.filter((m) => carried.has(m.manifest.id));
 }
 
 function modDirsAt(paths: string[], allowEmpty = false): string[] {
@@ -217,7 +220,7 @@ export function selectBuildMods(
   const local = readMods(opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root), "local");
   const overrides = new Set(local.map(({ manifest }) => manifest.id));
   const mods = [...tracked.filter(({ manifest }) => !overrides.has(manifest.id)), ...local];
-  return modsForBuild([...discovered, ...mods], { ...opts, localIds: local.map(({ manifest }) => manifest.id) });
+  return modsForBuild([...discovered, ...mods], { ...opts, platform: opts.platform ?? targetPlatform(), localIds: local.map(({ manifest }) => manifest.id) });
 }
 
 /** The version a build gets: package.json's plus a suffix, so no build shares a version with a
@@ -425,19 +428,21 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
 
   // runtime
   say("runtime");
+  const fwInfo = firmwareInfo(null);
+  const dataLayout = versionRoot(fwInfo) === device.paths.data_root;   // Goggles 2: no boot rc or USB mode
   // tgd fills the control protocol's TgdStatus struct (state.c, shared with core.link): headers only
   const pb = join(root, "device/lib/nanopb");
   const tgdUnit = { cflags: ["-I", pb, "-I", join(root, "device/core/link/gen")], libs: ["dl"] };
   compile("exe", device.files.tgd, [...tgdSources(root, false), join(common, "tgc.c")], tgdUnit);
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
-  compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
+  if (!dataLayout) compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
   const bootRc = (rel: string, src: string, check: (text: string) => void) => {
     check(readFileSync(join(root, src), "utf8"));
     mkdirSync(dirname(join(stage, rel)), { recursive: true });
     copyFileSync(join(root, src), join(stage, rel));
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   };
-  bootRc(device.files.boot_rc, "device/runtime/boot/boot.rc", checkBootRc);
+  if (!dataLayout) bootRc(device.files.boot_rc, "device/runtime/boot/boot.rc", checkBootRc);
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
   for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {
     const rel = `${device.files.ui_fonts}/${f}`;

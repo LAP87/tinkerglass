@@ -71,7 +71,7 @@ export async function bootAnchor(d: Device, reads = 3): Promise<{ at: number; ho
   return { at: best!.at, hostMs: best!.hostMs };
 }
 
-const PARTS = { usbMode: false, rollback: false } as const;
+const PARTS = { usbMode: false, rollback: false, kind: "flat", currentDir: device.paths.data_current } as const;
 
 /** Turns start at power-on on or off. */
 const arm = (c: Conn, fw: FirmwareInfo, run: ServiceRunner, on: boolean) => domainTgd(dev(c), fw.flat!, run, on ? "arm" : "disarm");
@@ -94,6 +94,7 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
       return bytes;
     },
     ...PARTS,
+    currentDir: fw.flat?.data_current ?? device.paths.data_current,
     start,
     reload: (g, o) => reloadSession(g, o, () => start(g, o)),
 

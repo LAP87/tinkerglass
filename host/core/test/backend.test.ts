@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../leftovers.ts";
 import { backendOf, requirePart } from "../src/backend.ts";
-import { firmwareInfo } from "../src/contract.ts";
+import { device, firmwareInfo, g2FirmwareInfoFromBuild } from "../src/contract.ts";
 import { bootAnchor, sinceBootMs } from "../src/flatbackend.ts";
 import type { LinkGoggles } from "../src/goggles.ts";
 import type { Device } from "../src/device.ts";
@@ -24,7 +24,7 @@ const imports = (text: string, module: string): string[] =>
     .flatMap((m) => m[2].split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type ")).map((n) => n.split(" as ")[0]));
 
 test("only the backends and the flat layout's own modules look at the layout", () => {
-  const allowed = ["backend", "contract", "flat", "flatinstall", "flatsession", "selinux", "vendorpush"].map((m) => `core/src/${m}.ts`);
+  const allowed = ["backend", "contract", "databackend", "flat", "flatinstall", "flatsession", "selinux", "vendorpush", "mod/compat"].map((m) => `core/src/${m}.ts`);
   const found = sources.filter((s) => /installLayout|vendor_flat/.test(s.text)).map((s) => s.path);
   assert.deepEqual(found.filter((p) => !allowed.includes(p)), [], "ask backendOf(firmware) instead: an operation, or whether it has the part");
 });
@@ -34,7 +34,7 @@ test("hosts reach the layout-dependent operations through a backend only", () =>
   const free = ["BOOT_MODES", "canSwitch", "enterUsbMode", "maybeEnterUsbMode", "usbSwitchWanted"];
   for (const { path, text } of sources) {
     if (path === "core/src/backend.ts") continue;
-    if (path !== "core/src/flatbackend.ts")   // a backend itself: it shares what the server does on both
+    if (path !== "core/src/flatbackend.ts" && path !== "core/src/databackend.ts")   // a backend itself: it shares what the server does on both
       assert.deepEqual(imports(text, "install").filter((n) => !free.includes(n)), [], `${path} imports from install.ts`);
     if (!path.startsWith("core/src/flat"))
       assert.deepEqual([...imports(text, "flatbackend"), ...imports(text, "flatinstall"), ...imports(text, "flatsession")], [], path);
@@ -45,19 +45,32 @@ test("hosts reach the layout-dependent operations through a backend only", () =>
 
 test("the firmware picks the backend; unknown firmware gets the versioned one", () => {
   const g3 = backendOf(firmwareInfo("01.00.1600", "zv902")), n3 = backendOf(firmwareInfo("01.00.0900", "zv300"));
+  const g2 = backendOf(g2FirmwareInfoFromBuild("10.00.81.84"));
   assert.notEqual(g3.usbMode, n3.usbMode);
+  assert.equal(g3.usbMode, true);
+  assert.equal(g2.usbMode, false);
   assert.deepEqual([g3.ownPaths, n3.ownPaths], [["/vendor/tinkerglass", "/data/tinkerglass"], ["/vendor/tg_*", "/data/tinkerglass"]]);
+  assert.deepEqual(g2.ownPaths, [device.paths.data_root]);
   assert.equal(backendOf(null), g3);
   assert.equal(backendOf(firmwareInfo(null, "zv902")), g3);
   for (const version of ["01.00.1500", null]) assert.equal(backendOf(firmwareInfo(version, "zv300")), g3, `N3 on ${version}`);
+  assert.equal(backendOf(firmwareInfo(null, "zv900")).kind, "data", "a G2 is data-only even before its build is known");
+  assert.deepEqual([g2.kind, g2.currentDir, g2.usbMode, g2.rollback], ["data", device.paths.data_current, false, true]);
+  assert.deepEqual([backendOf(firmwareInfo("01.00.1600", "zv902")).kind, backendOf(firmwareInfo("01.00.1600", "zv902")).currentDir],
+    ["versioned", device.paths.current]);
+  assert.deepEqual([backendOf(firmwareInfo("01.00.0900", "zv300")).kind, backendOf(firmwareInfo("01.00.0900", "zv300")).currentDir],
+    ["flat", device.paths.data_current]);
 });
 
 test("the optional parts: what each layout has, and an error that names the goggles", () => {
-  const parts = (platform: string, version: string) => { const b = backendOf(firmwareInfo(version, platform)); return [b.usbMode, b.rollback]; };
+  const parts = (platform: string, version: string | null) => { const b = backendOf(firmwareInfo(version, platform)); return [b.usbMode, b.rollback]; };
   assert.deepEqual(parts("zv902", "01.00.1600"), [true, true]);
   assert.deepEqual(parts("zv300", "01.00.1500"), [true, true]);
   assert.deepEqual(parts("zv300", "01.00.0900"), [false, false]);
+  assert.deepEqual(parts("zv900", "01.12.0000"), [false, true]);
   assert.throws(() => requirePart(firmwareInfo("01.00.0900", "zv300"), "usbMode", "the tinkerglass USB mode"), /^Error: the tinkerglass USB mode is not available on the DJI Goggles N3$/);
+  assert.throws(() => requirePart(g2FirmwareInfoFromBuild("10.00.81.84"), "usbMode", "the tinkerglass USB mode"), /^Error: the tinkerglass USB mode is not available on the DJI Goggles 2$/);
+  requirePart(g2FirmwareInfoFromBuild("10.00.81.84"), "rollback", "tg rollback");
   requirePart(null, "rollback", "a rollback");
 });
 
@@ -90,4 +103,23 @@ test("the N3's time since boot is anchored on the quickest read, not one that wa
   // this computer's time when the goggles read `at`: within a tick (10 ms) and the timer's slack
   assert.ok(Math.abs(hostMs - (boot + at)) < 40, `off by ${hostMs - (boot + at)} ms`);
   await assert.rejects(bootAnchor({ async sh() { return { out: "Permission denied\n", code: 1 }; } } as unknown as Device), /could not be read/);
+});
+
+test("the Goggles 2 backend never opens the service channel and names the data root in its logs", async () => {
+  const logs: string[] = [];
+  let asked = "";
+  const status = { installed: false, session: { running: false } };
+  const g = { via: "adb", status: async () => status, link: {
+    async uninstall(purge: boolean) { asked += `uninstall ${purge} `; return { message: "removed", uninstalled: { left: 2 } }; },
+    async setBoot(mode: number) { asked += `boot ${mode}`; return { message: "off", ending: false }; },
+    async usb() { throw new Error("the USB mode was called"); },
+  } } as unknown as LinkGoggles;
+  const o = { log: (s: string) => logs.push(s), service: async () => { throw new Error("opened the service channel"); } };
+  const g2 = backendOf(g2FirmwareInfoFromBuild("10.00.81.84"));
+  const u = await g2.uninstall(g, true, o);
+  assert.equal(u.left, 2);
+  await g2.setBootMode(g, "off", o);
+  assert.equal(asked, "uninstall true boot 2");
+  assert.match(logs.join("\n"), /under \/data\/tinkerglass/);
+  assert.doesNotMatch(logs.join("\n"), /stay on \/vendor|writes \/vendor/);
 });

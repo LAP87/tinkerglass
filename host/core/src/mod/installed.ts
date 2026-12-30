@@ -1,5 +1,5 @@
 import { sha256Hex, type FileEntry } from "../bundle.ts";
-import { device, flatLayoutAt } from "../contract.ts";
+import { device, flatLayoutAt, versionRoot, type FirmwareInfo } from "../contract.ts";
 import { FLAT_INDEX, flatIndexFiles, parseFlatIndex } from "../flat.ts";
 import type { LinkGoggles } from "../goggles.ts";
 import type { GitHubRelease } from "../github-mod.ts";
@@ -57,6 +57,8 @@ const knownSource = (value: unknown): string | undefined => {
 export interface InstalledMods {
   dir: string;
   version: string;
+  /** root the version dir lives under: /vendor/tinkerglass on Goggles 3, /data/tinkerglass on Goggles 2 */
+  rootBase?: string;
   mods: InstalledMod[];
   /** flat layout (Goggles N3) only: the mod files that are not below `dir`, by bundle path */
   flat?: Record<string, string>;
@@ -71,8 +73,9 @@ export function installedFrom(mods: readonly InstalledMod[] | undefined, source:
 }
 
 /** Where an installed file is on the goggles. */
-export function installedPath(snapshot: Pick<InstalledMods, "dir" | "flat">, path: string): string {
-  return snapshot.flat ? snapshot.flat[path] ?? `${snapshot.dir}/${path}` : `${device.paths.vendor_root}/${snapshot.dir}/${path}`;
+export function installedPath(snapshot: Pick<InstalledMods, "dir" | "flat" | "rootBase">, path: string): string {
+  return snapshot.flat ? snapshot.flat[path] ?? `${snapshot.dir}/${path}`
+    : `${snapshot.rootBase ?? device.paths.vendor_root}/${snapshot.dir}/${path}`;
 }
 
 function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
@@ -82,19 +85,20 @@ function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
 }
 
 /** Read the indexed release identities of the current installed set. Legacy mods have no release identity. */
-export async function readInstalledMods(g: LinkGoggles): Promise<InstalledMods | null> {
+export async function readInstalledMods(g: LinkGoggles, fw?: FirmwareInfo | null): Promise<InstalledMods | null> {
   return readInstalledModsFrom(() => g.status(), async (path, limit) => {
     const bytes = await g.link.readWhole(path, limit + 1);
     if (!bytes) throw new Error(`installed file missing: ${path}`);
     if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  });
+  }, versionRoot(fw ?? g.firmware));
 }
 
 /** Read the same snapshot over a control link or another bounded, read-only transport. */
 export async function readInstalledModsFrom(
   readStatus: () => Promise<TgdStatus | null>,
   readText: (path: string, limit: number) => Promise<string>,
+  rootBase = device.paths.vendor_root,
 ): Promise<InstalledMods | null> {
   const bounded = async (path: string, limit: number): Promise<string> => {
     const text = await readText(path, limit);
@@ -109,7 +113,7 @@ export async function readInstalledModsFrom(
   if (!current.dir || !(flat || /^v[A-Za-z0-9._+-]{1,63}-[0-9a-f]{8}$/.test(current.dir)) ||
       !current.version || !Array.isArray(current.mods))
     throw new Error("invalid installed status");
-  const root = flat ? current.dir : `${device.paths.vendor_root}/${current.dir}`;
+  const root = flat ? current.dir : `${rootBase}/${current.dir}`;
   const index = await bounded(`${root}/${flat ? FLAT_INDEX : device.files.index}`, (device.limits.max_files + 256) * 1024);
   const files = new Map<string, { hash: string; size: number; mode: string; label: string }>();
   const flatFiles = flat && flatIndexFiles(index, flat), flatPaths: Record<string, string> = {};
@@ -306,7 +310,7 @@ export async function readInstalledModsFrom(
     }
   }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  return { dir: current.dir, version: current.version, mods, ...(flat ? { flat: flatPaths } : {}) };
+  return { dir: current.dir, version: current.version, rootBase, mods, ...(flat ? { flat: flatPaths } : {}) };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */

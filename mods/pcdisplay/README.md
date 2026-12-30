@@ -27,8 +27,9 @@ PC side: the mod's panel in the [tinkerglass desktop app](https://tinkerglass.or
 program (`eyepiece-pc`: desktop capture, encoding, opentrack output), or in the web app. This copy is older than
 [the mod's own repository](https://github.com/tinkerglass-org/tinkerglass-mod-pcdisplay), whose releases have that program.
 
-Status: tested on firmware 01.00.1600 (menu launch, Back exit, hardware decode,
-head tracking).
+Status: tested on Goggles 3 firmware 01.00.1600 (menu launch, Back exit, hardware decode,
+head tracking). Goggles 2 (`zv900`) is not supported: it has no tinkerglass USB mode and no
+`core.link` session, and its display/media/input paths are not ported.
 
 ## Usage
 

@@ -63,8 +63,14 @@ void cores_setup(tgd_cores *s, const char *version_dir, const idx_t *x) {
     /* the link reads the version's menu file (the apps it may start) */
     core_setup(&s->c[1], "link", TG_FILE_LINK, 0, 1, version_dir, x);
 #ifdef TG_FLAT
-    s->c[1].enabled = 0;     /* it serves the link interfaces of our USB mode, which the N3 does not have */
+    s->c[1].enabled = 0;     /* it serves the link interfaces of our USB mode, which N3 01.00.0900 does not have */
 #endif
+    if (tgd_layout_data()) {
+        /* Goggles 2 has no tinkerglass USB mode (no boot rc / FunctionFS endpoints); the link
+         * would only idle waiting for /dev/usb-ffs. */
+        s->c[1].enabled = 0;
+        tgc_log('I', "tgd", "link not started: the USB mode is not available in the data layout (Goggles 2)");
+    }
 }
 
 static pid_t spawn(const char *path, const char *argv0, const char *arg) {

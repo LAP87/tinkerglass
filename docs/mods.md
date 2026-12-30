@@ -514,34 +514,62 @@ archives as artifacts that the release job takes:
       host-artifacts: program-*
 ```
 
-## Checking N3 compatibility
+## Checking compatibility
 
-Goggles N3 (`zv300`) supports `01.00.0900` and `01.00.1500`. `01.00.1500` installs like the
-Goggles 3: versioned directories under `/vendor/tinkerglass`, SELinux permissive (through a
-patched copy of the unit's own policy), and the tinkerglass USB mode. `01.00.0900` keeps the
-older flat `/vendor` layout: preload libraries and executables live as flat `/vendor/tg_*` files,
-data lives under `/data/tinkerglass/current`, `/vendor` cannot gain directories, SELinux stays
-enforcing and the tinkerglass USB mode is unavailable. A schema 3 mod installs there only when
-`platforms` lists `zv300` with a range covering the firmware, and its code must respect those
-constraints (paths through `h->path()` or the TG_* variables, so it works on both layouts).
+`tg dev check` checks a mod against one of three targets; it is static and needs no goggles, adb
+or NDK. The default target is N3.
 
-`tg dev check` is a static compatibility checker; it needs no goggles, adb or NDK:
+- **Goggles N3** (`zv300`, firmware `01.00.0900` and `01.00.1500`): `01.00.1500` installs like the
+  Goggles 3: versioned `/vendor/tinkerglass` directories, SELinux permissive through a patched copy
+  of the unit's own policy, and the tinkerglass USB mode. `01.00.0900` uses the older flat `/vendor`
+  layout: preload libraries and executables live as flat `/vendor/tg_*` files, data lives under
+  `/data/tinkerglass/current`, `/vendor` cannot gain directories, SELinux stays enforcing and the
+  tinkerglass USB mode is unavailable. A schema 3 mod installs there only when `platforms` lists
+  `zv300` with a range covering the firmware, and its code must respect those constraints (paths
+  through `h->path()` or the TG_* variables, so it works on both layouts).
+- **Goggles 2** (`zv900`, firmware `01.12.0000`, build `10.00.81.84`): a data-only layout: versions
+  live under `/data/tinkerglass/v<ver>-<id>` with `/data/tinkerglass/current`, there are no `/vendor`
+  writes or remounts and no `boot.rc`; permanent installs only, and the tinkerglass USB mode is
+  unavailable. The runtime owns the build-gated SELinux switch, the `/cache/upgrade_test` boot hook,
+  the `dji.audio_service`/`dji.glasses_service` properties, the boot-music marker and
+  `/cache/mute_sound`, and launches the UI with `runcon`. The session starts `core.hub` (it serves
+  the head IMU from the FlyCtrl GFLY log, 200 Hz records decimated to the hub's 100 Hz topic) but
+  not `core.link` or its streams. Input is the Back button plus `cyttsp5_mt` touchpad (contract
+  `keys_g2`), not the G3 joystick, and G2 EW/UI layout offsets and frame descriptor sizes differ
+  from G3. Goggles 2 has no front cameras or Real View, so `core.display`'s double-tap filter and
+  setting are G3-only. `dji.tinkerglass.boot` is a G3/N3 init property and has no role in the G2
+  data-only boot. Declare the exact verified firmware version, not a range:
+
+  ```json
+  "platforms": { "zv902": "1.0.1600", "zv900": "1.12.0" }
+  ```
+- **Goggles 3** (`zv902`, firmware `01.00.1600`): the versioned `/vendor` layout, where the G3
+  source rules are mostly warnings.
 
 | Command | Does |
 |---|---|
 | `tg dev check [mod ...]` | check optional mods in this tree (`mods/*`) against N3 |
 | `tg dev check --dir=<mod checkout>` | check a standalone checkout: `mod.json` and its C/C++ sources (test directories are skipped) |
 | `tg dev check --release=<tinkerglass-mod.zip>` | check a built release archive: manifest plus ELF architecture, dependencies, exports and embedded SDK |
-| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides its firmware version, e.g. `--firmware=01.00.0900` for the older N3 constraints) |
+| `tg dev check --target=g2 ...` | use the Goggles 2 (`zv900`) profile instead of N3 |
+| `tg dev check --target=g3 ...` | use the G3 profile instead of N3 (`--firmware=<version>` overrides any profile's firmware version) |
 | `tg dev check --strict ...` | make warnings fail too; add `--json` for CI |
 | `tg dev check --list-rules` | print the rule catalogue |
 
 It is also a library in [`host/core/src/mod/compat.ts`](../host/core/src/mod/compat.ts):
 `checkModDir(dir, opts)`, `checkRelease(zip, opts)`, `checkManifest(manifest, opts)`,
-`getCompatProfile("n3" | "g3")` and `COMPAT_RULES`. A rule is an entry in `COMPAT_RULES` with a
-stable `id`, a `severity`, optional `targets` and `check(ctx)`, returning issues with a file/line
-where available. `contract/device.json` and `contract/firmware.json` remain the source of the
-paths, platform IDs and install layout the profile is built from.
+`getCompatProfile("n3" | "g2" | "g3")` and `COMPAT_RULES`. A rule is an entry in `COMPAT_RULES`
+with a stable `id`, a `severity`, optional `targets` and `check(ctx)`, returning issues with a
+file/line where available. `contract/device.json` and `contract/firmware.json` remain the source
+of the paths, platform IDs and install layout the profile is built from.
+
+Porting a G3/N3 mod to Goggles 2: declare `"zv900": "1.12.0"` (exact) and build/check it with
+`tg dev check --target=g2`; resolve files through `h->path()` / the `TG_*` env (`TG_CURRENT_DIR`),
+never literal `/vendor/tinkerglass` or `/data/tinkerglass`; guard or drop
+`core.link`/stream code (G2 has no USB mode or control link); `core.hub` and `TG_HUB_TOPIC_IMU`
+are available through GFLY; use the UI SDK/`keys_g2` instead of raw evdev/G3 keys; omit G3-only
+Real View/`double_tap` behavior; and leave the G2 runtime-owned properties, boot trigger and
+audio markers alone.
 
 Errors fail the check; warnings fail only with `--strict`:
 
@@ -549,15 +577,27 @@ Errors fail the check; warnings fail only with `--strict`:
 |---|---|---|
 | `manifest.legacy` | warning | schema 2 manifest instead of schema 3 `platforms`; a legacy `firmware` list omitting the target firmware |
 | `manifest.sdk` | error | the manifest's `sdk` range does not accept the bundle/app SDK |
-| `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3) |
+| `manifest.platform-missing` | error | `platforms` has no entry for the target platform (`zv300` on N3, `zv900` on Goggles 2) |
 | `manifest.platform-range` | error | the target platform's firmware range does not include the target firmware |
-| `source.hardcoded-path` | error on N3 `01.00.0900` (flat), warning elsewhere | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` or `tgc_file_path()`/`tgc_exec_path()` |
+| `g2.range-unverified` | warning | `platforms.zv900` is not the exact verified `1.12.0` (wildcards and ranges warn) |
+| `source.hardcoded-path` | error on N3 `01.00.0900` (flat) and Goggles 2, warning elsewhere | hard-coded `/vendor/tinkerglass`, `/data/tinkerglass` or N3 flat `/vendor/tg_*` paths instead of `h->path()`, `$TG_RUN_ROOT`/`$TG_DATA_DIR`/`$TG_CONFIG_FILE` (and `$TG_CURRENT_DIR` on G2) or `tgc_file_path()`/`tgc_exec_path()` |
 | `n3.selinux-bypass` | error on N3 `01.00.0900` | `setenforce`, `/sys/fs/selinux`, `/dev/mem`, `devmem`, `runcon`, `setcon` (N3 `01.00.0900` keeps SELinux enforcing; `01.00.1500` is permissive like the Goggles 3) |
 | `n3.boot-trigger` | error | references to `/cache/upgrade_test` or its saved command (the stock boot trigger; a mod must not touch it) |
 | `n3.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor` or `/system` |
 | `n3.data-exec` | warning on N3 `01.00.0900` | `exec*`/`system`/`popen`/`dlopen` together with a run/data/files path; `/data` is not executable by `dji_services` while SELinux is enforcing |
 | `n3.usb-mode` | error on N3 `01.00.0900` | `/dev/usb-ffs`, `sys.usb.config` or `TG_USB_*` (tinkerglass USB mode is unavailable on N3 `01.00.0900`; `01.00.1500` has it) |
 | `n3.g3-symbol` | warning | `ZV902`/`zv902` names that may not exist on N3 (`zv300`) |
+| `g2.vendor-write` | error | writes, directory/symlink/link/rename/unlink, mount or relabel calls on `/vendor`, `/system` or boot files (`boot.rc`, `ctl.loadrc`); `creat` counts as a write |
+| `g2.selinux-bypass` | error | `setenforce`, `/sys/fs/selinux`, `selinux_state`/`selinux_enforcing`, `/dev/mem`, `devmem`, `runcon` or `setcon` (the G2 runtime owns the single switch and UI `runcon`) |
+| `g2.boot-trigger` | error | `/cache/upgrade_test`, its marker/cache block, `boot.rc`/`TG_PATH_BOOT_RC`/`TG_FILE_BOOT_RC`, `ctl.loadrc`; also the G3/N3-only `dji.tinkerglass.boot` property (unused on G2) |
+| `g2.usb-mode` | error | `/dev/usb-ffs`, `sys.usb.config`, `TG_USB_*` or `/dev/usb-ffs` in artifacts (G2 has no USB mode/control-link endpoints) |
+| `g2.g3-symbol` | warning | `ZV902`/`zv902` names and `ZV902` artifact strings that may not exist on Goggles 2 (`zv900`) |
+| `g2.core-unavailable` | error for manifest `core.link`, warning for source references | `requires` on `core.link`; source use of `link/link.lock`, `tinkerglass_link`, `tg_stream.h`, `TG_FILE_STREAM_SOCKET`/`stream.sock` or `TG_STREAM_*`. `core.hub` is present on G2 and serves the GFLY IMU; `core.link` and its streams are not started in the data layout |
+| `g2.realview` | warning | G3-only Real View/double-tap code or setting: `double_tap`, `VstManager`, `VirtualLvManager`, `triggerNormalVstToggleRequest`, `triggerVirtualToggleRequestByIMU` |
+| `g2.ui-layout` | warning | G3 EW/UI assumptions: `MxBindableAbstractMenu*`, `CoreVerticalList_OnSetNoOfItems`, fixed `0x248`/`0xb0` offsets and sizes (byte tables containing `0xb0` as data are ignored) |
+| `g2.input` | warning | raw evdev (`/dev/input/event`), `omc_keys`, G3 `TG_KEY_*_DEV`/`TG_KEY_*_CODE` or `TG_BYPASS_KEY_CODE`; G2 uses the Back button and touchpad (`keys_g2`) |
+| `g2.boot-owned` | warning | runtime-owned G2 state: `dji.audio_service`, `dji.glasses_service`, `/tmp/boot_music_play_done`, `/cache/mute_sound` |
+| `g2.artifact-paths` | error (warning for link/stream names) | built files containing `/vendor/tinkerglass`, `/vendor/tg_`, `/cache/upgrade_test`, `dji.tinkerglass.boot`, `link/link.lock` or `stream.sock` |
 | `artifact.missing` | error | a preload or binary declared in `build` is missing from a release |
 | `artifact.elf` | error | not a valid 64-bit AArch64 shared object/PIE ELF |
 | `artifact.elf-needed` | error | DT_NEEDED outside `libc.so`, `libdl.so`, `libm.so`, `liblog.so` |
@@ -570,7 +610,8 @@ Errors fail the check; warnings fail only with `--strict`:
 `--release` checks a published archive; source rules are skipped there (and listed as that info
 issue). `checkModDir` reports malformed manifests as `manifest.invalid`, `checkRelease` reports
 malformed archives/`release.json` as `release.invalid`. Passing the static check is a checklist,
-not a substitute for trying the mod on an N3: declare `zv300` only after verifying it there.
+not a substitute for trying the mod on a device: declare `zv300` or `zv900` only after verifying
+it there, and keep `zv900` at the exact verified firmware version.
 
 ## mod.json
 
@@ -629,7 +670,10 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   Platform matching uses the connected device's platform, detected from the DUML handshake `id=` or the
   Android `ro.product.device`/`ro.product.name` properties; offline previews and hosts without a device fall
   back to the build target (`TG_PLATFORM`, default `contract/device.json`'s `platform`).
-  Schema 2 retains its optional `firmware` array and warning-only behavior.
+  Goggles 2 (`zv900`) is supported only on the verified build `10.00.81.84` (firmware `01.12.0000`);
+  other G2 builds are recognized and refused read-only before any device change. On G2 a schema 3
+  mod installs only when `platforms` includes `zv900` with a matching range (and defaults leave out
+  mods without it). Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
   by default, with a warning label; Developer mode controls alpha mods only: the web app
   lists and offers them (marketplace and bundled mods) only with it on, except
@@ -724,6 +768,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
   menu, or a row on a mod's page in the console), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
+  On Goggles 2 (`TG_LAYOUT_DATA`) `TG_CURRENT_DIR` names the pinned `/data/tinkerglass/current`
+  version directory; the loader, cores and apps inherit it so a switch cannot change what they load.
 
 ## A mod's own contract
 
@@ -866,8 +912,11 @@ Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length
 Hardware that has room for one user belongs to the hub (`core.hub`, a core process `tgd` runs
 with every session), not to a mod. A program uses it as a client through
 [`device/sdk/tg_hub.h`](../device/sdk/tg_hub.h) (header only; include it, link `-lm` if you
-use `tg_hub_imu_ypr`). Today there is one topic, the head IMU (`TG_HUB_TOPIC_IMU`): the MCU's
-attitude at 100 Hz as a unit quaternion, no drone needed.
+use `tg_hub_imu_ypr`). Today there is one topic, the head IMU (`TG_HUB_TOPIC_IMU`): head
+attitude at 100 Hz as a unit quaternion, no drone needed. On Goggles 3 and N3 it is the MCU
+stream; on Goggles 2 (`TG_LAYOUT_DATA`) it is decoded from the FlyCtrl GFLY log (200 Hz records
+decimated to 100 Hz) with an `fg_pm` runtime-PM hold while subscribed; `TG_HUB_E_UNAVAILABLE`
+means no readable GFLY file yet.
 
 ```c
 #include "tg_hub.h"
@@ -926,7 +975,7 @@ lost at the next power-off unless the service runs again before (docs/safety.md)
 
 ```sh
 pnpm tg dev build --only=my_mod      # compile, ELF dependency check, size budget
-pnpm tg dev check my_mod             # static N3 compatibility check (manifest, source, built ELF with --release)
+pnpm tg dev check my_mod             # static compatibility check (default N3; --target=g2|g3; manifest, source, built ELF with --release)
 pnpm tg dev push my_mod --no-boot-start   # install it; a restart brings back the stock goggles (ask before running on someone's goggles)
 tg logs -f --mod=my_mod
 ```
