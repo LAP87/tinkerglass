@@ -8,7 +8,9 @@ VTX ))) the goggles' O4 radio ─ receive hook ─USB─► analog_view ─ FM, 
 ```
 
 Status: **beta**, Goggles 3 with firmware 01.00.1600 (build 38460) only. On anything else the mod changes
-nothing; Goggles 2's Pigeon radio is not supported. Tested with one NTSC transmitter, on the bench and in flight. What was validated and what was not is in
+nothing; Goggles 2's Pigeon radio is not supported by this mod yet. See
+[the G2 Pigeon status note](../../docs/g2-analog.md) for the validated
+host-assisted G2 solution and integration blockers. Tested with one NTSC transmitter, on the bench and in flight. What was validated and what was not is in
 [docs/safety.md](../../docs/safety.md).
 
 ## Using it
