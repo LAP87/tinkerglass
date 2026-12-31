@@ -1,9 +1,11 @@
 # Goggles 2 (`zv900`) analog receive path — status
 
-The Goggles 2 Pigeon radio (`pigeon_wm169`, build `10.00.81.84`) uses CEVA
-X1643/XC4500 DSPs, not the Sparrow2 radio used by the Goggles 3/N3 analog mod.
-A complete receive-only G2 solution is published in OpenDJI on branch
-`perf/g2-analog-60fps-stable` (head `bffb7d0`):
+The Goggles 2 Pigeon radio uses CEVA X1643/XC4500 DSPs, not the Sparrow2 radio
+used by the Goggles 3/N3 analog mod. The validated bench image is built from
+the `10.00.81.84` stock dump (`pigeon_wm169`) and was run on a live
+`10.00.81.98` (Android 39158) unit; a patcher layout for the `10.00.81.98`
+stock containers is still pending. A complete receive-only G2 solution is
+published in OpenDJI on branch `perf/g2-analog-60fps-stable`:
 `docs/guides/g2-analog.md` and
 `findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-31-live-dmi_10_tx-priority-fix-90-s-strict-gate-and-600-s-soak`.
 
