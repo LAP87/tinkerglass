@@ -44,10 +44,11 @@
       "10.00.81.98": "01.15.0000"
     },
     "$comment_runtime": "A rooted Goggles 2 is supported when ro.dji.build.version is a key of selinux.builds: the data-only runtime keeps versioned files under paths.data_root with paths.data_current as the current symlink and boots through /cache/upgrade_test after the build-gated SELinux switch. Other builds stay read-only.",
-    "$comment_selinux": "SELinux enforcement on Goggles 2 is a 32-bit kernel word (selinux_enforcing), not the selinux_state byte layout of Goggles 3. The root shell reads it first: only the value enforce (1) is written to permissive (0); an unknown build or another word is left alone. Address reported for build 10.00.81.84 by 350d/OpenG2.",
+    "$comment_selinux": "SELinux enforcement on Goggles 2 is a 32-bit kernel word (selinux_enforcing), not the selinux_state byte layout of Goggles 3. The root shell reads it first: only the value enforce (1) is written to permissive (0); an unknown build or another word is left alone. Address 0x12c85b4 reported for build 10.00.81.84 by 350d/OpenG2 and live-validated on 10.00.81.98 (same 32-bit word).",
     "selinux": {
       "builds": {
-        "10.00.81.84": { "address": "0x12c85b4", "width": 32, "enforce": 1, "permissive": 0 }
+        "10.00.81.84": { "address": "0x12c85b4", "width": 32, "enforce": 1, "permissive": 0 },
+        "10.00.81.98": { "address": "0x12c85b4", "width": 32, "enforce": 1, "permissive": 0 }
       }
     },
     "steps": [
@@ -176,9 +177,9 @@
     },
     "zv900": {
       "name": "DJI Goggles 2",
-      "latest": "01.12.0000",
+      "latest": "01.15.0000",
       "install": "data",
-      "$comment_install": "Goggles 2 has a data-only runtime: no /vendor writes or remounts and no boot.rc. Versions live under /data/tinkerglass with /data/tinkerglass/current as the current symlink; boot start uses the /cache/upgrade_test saved-command hook and a build-gated SELinux switch. Only build 10.00.81.84 (firmware 01.12.0000) has a verified runtime in this build; other G2 builds stay read-only. USB mode and the control link are unavailable; core.hub serves the GFLY IMU.",
+      "$comment_install": "Goggles 2 has a data-only runtime: no /vendor writes or remounts and no boot.rc. Versions live under /data/tinkerglass with /data/tinkerglass/current as the current symlink; boot start uses the /cache/upgrade_test saved-command hook and a build-gated SELinux switch. Builds 10.00.81.84 (firmware 01.12.0000) and 10.00.81.98 (firmware 01.15.0000) have a verified runtime in this build; other G2 builds stay read-only. USB mode and the control link are unavailable; core.hub serves the GFLY IMU.",
       "$comment_selinux": "Goggles 2 uses a 32-bit selinux_enforcing word instead of the selinux_state byte layout of Goggles 3; the build-scoped addresses live under g2.selinux.builds.",
       "selinux_state": [],
       "$comment_adb": "The Goggles 3 DUML ADB command does not work on zv900; ADB uses the Goggles 2 stock-mode procedure (g2), not a WMS command.",
@@ -188,6 +189,12 @@
         "01.12.0000": {
           "status": "supported",
           "build": "10.00.81.84",
+          "boot_start": true,
+          "boot_start_note": "the build-gated SELinux switch and the stock /cache/upgrade_test saved-command hook start the data-only runtime from /data/tinkerglass/current; boot start stays off until `tg boot on`."
+        },
+        "01.15.0000": {
+          "status": "supported",
+          "build": "10.00.81.98",
           "boot_start": true,
           "boot_start_note": "the build-gated SELinux switch and the stock /cache/upgrade_test saved-command hook start the data-only runtime from /data/tinkerglass/current; boot start stays off until `tg boot on`."
         }

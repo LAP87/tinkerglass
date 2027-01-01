@@ -36,7 +36,7 @@ test("tg dev check --json reports N3 findings and supports --target=g2 and --tar
   assert.equal(report2.ok, false);
   assert.equal(report2.target, "g2");
   assert.equal(report2.platform, "zv900");
-  assert.equal(report2.firmware, "01.12.0000");
+  assert.equal(report2.firmware, "01.15.0000");
   assert.equal(report2.reports[0].profile.platform, "zv900");
   assert.equal(report2.reports[0].profile.installLayout, "data");
   assert.equal(report2.reports[0].issues[0].rule, "manifest.platform-missing");

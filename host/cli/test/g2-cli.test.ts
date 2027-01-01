@@ -211,7 +211,7 @@ test("a verified Goggles 2 build uses its zv900 bundle, reports the data layout 
     const doctor = run(adb, ["doctor", "--bundle", zip, "--json"], dir, env);
     assert.equal(doctor.status, 0, doctor.stdout + doctor.stderr);
     const checks = (JSON.parse(doctor.stdout) as { checks: { name: string; detail: string }[] }).checks;
-    assert.match(checks.find((c) => c.name === "firmware")?.detail ?? "", /01\.12\.0000 \(zv900, supported; latest 01\.12\.0000, build 10\.00\.81\.84\)/);
+    assert.match(checks.find((c) => c.name === "firmware")?.detail ?? "", /01\.12\.0000 \(zv900, supported; latest 01\.15\.0000, build 10\.00\.81\.84\)/);
     assert.equal(checks.find((c) => c.name === "install")?.detail, "data-only under /data/tinkerglass (no /vendor writes)");
     assert.equal(checks.find((c) => c.name === "/vendor read-only"), undefined);
     assert.match(checks.find((c) => c.name === "free space")?.detail ?? "", /\/data$/);

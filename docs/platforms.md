@@ -7,14 +7,14 @@ what this build supports. The O4 column describes [proposed support](https://git
 
 | Feature | Goggles 3 (`zv902`) | Goggles N3 (`zv300`) | Goggles 2 (`zv900`) | O4 Air Unit (`za530`, proposed) |
 |---|---|---|---|---|
-| Firmware | `01.00.1600` supported | `01.00.0900` and `01.00.1500` supported | `01.12.0000` (build `10.00.81.84`) supported; other builds read-only | `01.00.0400` proposed, absent from this build |
+| Firmware | `01.00.1600` supported | `01.00.0900` and `01.00.1500` supported | `01.12.0000` (build `10.00.81.84`) and `01.15.0000` (build `10.00.81.98`) supported; other builds read-only | `01.00.0400` proposed, absent from this build |
 | Mod interface | Goggles menu and web app | Goggles menu and web app | Goggles menu (`tg`/ADB; no USB mode) and web app | Headless services, no goggles menu |
 | Wi-Fi and Bluetooth | Both present | Neither available to mods on the tested unit | Wi-Fi present (`bcmdhd`); Bluetooth unverified | Unverified |
 | Display | 1920 × 1080 per eye, up to 100 Hz | Single 1920 × 1080 LCD, up to 60 Hz | 1920 × 1080 per eye, up to 100 Hz | No local display |
-| Video output | Shared UI uses a 2048-byte NV12 stride at 1920 pixels | VOP 0, 256-byte row alignment, 2048-byte NV12 stride at 1920 pixels | UI plane supported; fullscreen/video-plane apps not yet validated | No goggles video plane |
+| Video output | Shared UI uses a 2048-byte NV12 stride at 1920 pixels | VOP 0, 256-byte row alignment, 2048-byte NV12 stride at 1920 pixels | UI plane supported; direct VIDEO0 fullscreen video plane validated by the analog mod on `10.00.81.98` | No goggles video plane |
 | Sound | Piezo buzzer | Piezo buzzer, no speaker or headphone output observed | WAV UI sounds through `audio_play`; no buzzer path for clicks | Unverified |
 | Head tracking | MCU attitude stream through the hub | MCU attitude stream through the hub, also without a drone | FlyCtrl GFLY log through the hub (`fg_pm` hold while subscribed); no DUSS route | No headset |
-| SELinux during a session | Permissive | Permissive on `01.00.1500`, enforcing on `01.00.0900` | Permissive through the build-scoped 32-bit switch (`10.00.81.84` only) | Separate domain policy proposed |
+| SELinux during a session | Permissive | Permissive on `01.00.1500`, enforcing on `01.00.0900` | Permissive through the build-scoped 32-bit switch (`10.00.81.84` and `10.00.81.98`) | Separate domain policy proposed |
 | Install | Versioned directories under `/vendor/tinkerglass` | `01.00.1500`: versioned directories, as on the Goggles 3; `01.00.0900`: flat vendor files and `/data/tinkerglass/current` | Versioned directories under `/data/tinkerglass`; no `/vendor` writes or remounts | Installation proposed |
 | Start at power-on | Optional | Optional, off after installation | Optional, off after installation | Unavailable |
 | tinkerglass USB mode | Available | Available on `01.00.1500`, unavailable on `01.00.0900` | Unavailable | Unverified |

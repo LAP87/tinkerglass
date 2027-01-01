@@ -48,6 +48,7 @@ test("every bundled goggles_font choice has its atlas, and the manifest is valid
   assert.ok(m.schema === 3 && m.maturity === "stable");
   assert.ok(supportsFirmware(m, "zv902", "01.00.1600"));
   assert.ok(supportsFirmware(m, "zv900", "01.12.0000"));
+  assert.ok(supportsFirmware(m, "zv900", "01.15.0000"));
   assert.equal(supportsFirmware(m, "zv900", "01.14.0000"), false);
   const choices = m.config?.goggles_font?.options ?? [];
   assert.deepEqual(choices, ["dji", "inav", "atkinson", "uploaded"]);

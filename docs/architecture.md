@@ -3,7 +3,7 @@
 See [Platform compatibility](platforms.md) for model differences and firmware coverage.
 
 tinkerglass turns a rooted DJI Goggles 3 into a small, safe mod platform, with experimental
-support for the Goggles N3 and (on build `10.00.81.84`) the Goggles 2. It has four parts that
+support for the Goggles N3 and (on builds `10.00.81.84` and `10.00.81.98`) the Goggles 2. It has four parts that
 share one contract ([`contract/`](../contract)):
 
 | Part | Where it runs | Language | Directory |
@@ -161,7 +161,7 @@ layout ([plan.ts](../host/core/src/plan.ts)). One bundle serves both N3 firmware
 before those variants existed is refused on N3 firmware on the versioned layout and still accepted
 on `01.00.0900`.
 
-The Goggles 2 (`zv900`, build `10.00.81.84` only) has no writable `/vendor` and no known G3
+The Goggles 2 (`zv900`, builds `10.00.81.84` and `10.00.81.98`) has no writable `/vendor` and no known G3
 `selinux_state` layout, so its build is compiled with `TG_LAYOUT_DATA`: the same versioned
 transaction lives under `/data/tinkerglass`, the boot hook is the saved command alone (no
 `boot.rc`), and the session's UI runs through `runcon` in `u:r:dji_glasses:s0`. It has no

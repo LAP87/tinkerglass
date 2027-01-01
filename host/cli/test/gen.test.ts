@@ -46,11 +46,11 @@ test("the zv900 header selects the data layout, data paths, G2 SELinux builds an
   assert.match(h, /^#define TG_PATH_GFLY_DIR "\/blackbox\/gls_flyctrl"$/m);
   assert.match(h, /^#define TG_PATH_FG_PM_CONTROL "\/sys\/bus\/platform\/devices\/f2600000\.fg_pm\/power\/control"$/m);
 
-  assert.match(h, /^#define TG_G2_SELINUX_BUILD_COUNT 1$/m);
-  assert.match(h, /^#define TG_G2_SELINUX_BUILDS \{ "10\.00\.81\.84" \}$/m);
-  assert.match(h, /^#define TG_G2_SELINUX_ADDRS \{ 0x12c85b4u \}$/m);
-  assert.match(h, /^#define TG_G2_SELINUX_ENFORCE \{ 1u \}$/m);
-  assert.match(h, /^#define TG_G2_SELINUX_PERMISSIVE \{ 0u \}$/m);
+  assert.match(h, /^#define TG_G2_SELINUX_BUILD_COUNT 2$/m);
+  assert.match(h, /^#define TG_G2_SELINUX_BUILDS \{ "10\.00\.81\.84", "10\.00\.81\.98" \}$/m);
+  assert.match(h, /^#define TG_G2_SELINUX_ADDRS \{ 0x12c85b4u, 0x12c85b4u \}$/m);
+  assert.match(h, /^#define TG_G2_SELINUX_ENFORCE \{ 1u, 1u \}$/m);
+  assert.match(h, /^#define TG_G2_SELINUX_PERMISSIVE \{ 0u, 0u \}$/m);
   assert.match(h, /^#define TG_G2_KEY_BUTTON_DEV "event0"$/m);
   assert.match(h, /^#define TG_G2_KEY_BUTTON_TYPE 1$/m);
   assert.match(h, /^#define TG_G2_KEY_BUTTON_CODE 202$/m);

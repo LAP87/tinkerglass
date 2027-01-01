@@ -175,7 +175,7 @@ test("N3, G2 and G3 compatibility profiles come from the contract", () => {
   const g2 = getCompatProfile("g2");
   assert.equal(g2.platform, "zv900");
   assert.equal(g2.name, "DJI Goggles 2");
-  assert.equal(g2.firmware, "01.12.0000");
+  assert.equal(g2.firmware, "01.15.0000");
   assert.equal(g2.enforcing, false);
   assert.equal(g2.flatVendor, false);
   assert.equal(g2.installLayout, "data");
@@ -185,6 +185,7 @@ test("N3, G2 and G3 compatibility profiles come from the contract", () => {
   assert.equal(g2.usbMode, false);
   assert.equal(g2.bootStart, true);
   assert.equal(getCompatProfile("g2", "01.12.0000").firmware, "01.12.0000");
+  assert.equal(getCompatProfile("g2", "01.15.0000").firmware, "01.15.0000");
   const g3 = getCompatProfile("g3");
   assert.equal(g3.platform, "zv902");
   assert.equal(g3.firmware, "01.00.1600");
@@ -194,7 +195,7 @@ test("N3, G2 and G3 compatibility profiles come from the contract", () => {
   assert.equal(g3.currentDir, "/vendor/tinkerglass/current");
   assert.equal(g3.usbMode, true);
   assert.throws(() => getCompatProfile("n3", "01.00.1600"), /not zv300/);
-  assert.throws(() => getCompatProfile("g2", "01.05.0000"), /not zv900.*01\.12\.0000.*10\.00\.81\.84/);
+  assert.throws(() => getCompatProfile("g2", "01.05.0000"), /not zv900.*01\.15\.0000.*10\.00\.81\.98/);
   assert.throws(() => getCompatProfile("g3", "01.00.9999"), /not zv902/);
   assert.throws(() => getCompatProfile("unknown" as never), /unknown compatibility target.*n3, g2 or g3/);
   assert.ok(COMPAT_RULES.some((r) => r.id === "n3.selinux-bypass" && r.severity === "error"));
@@ -226,7 +227,7 @@ test("manifest rules gate the target platform, firmware range and SDK", () => {
 });
 
 test("G2 manifest rules require exact zv900 firmware and reject core.link (core.hub is available via GFLY)", () => {
-  const good = checkManifest(baseManifest({ platforms: { zv900: "1.12.0" } }), { target: "g2" });
+  const good = checkManifest(baseManifest({ platforms: { zv900: "1.12.0 || 1.15.0" } }), { target: "g2" });
   assert.equal(good.ok, true, JSON.stringify(good.issues));
   assert.deepEqual(good.issues, []);
 
@@ -234,7 +235,7 @@ test("G2 manifest rules require exact zv900 firmware and reject core.link (core.
   assert.equal(missing.ok, false);
   assert.deepEqual(ruleIds(missing), ["manifest.platform-missing"]);
   assert.match(missing.issues[0].message, /no "zv900" entry/);
-  assert.match(missing.issues[0].hint ?? "", /"zv900": "1\.12\.0"/);
+  assert.match(missing.issues[0].hint ?? "", /"zv900": "1\.15\.0"/);
 
   const wrongRange = checkManifest(baseManifest({ platforms: { zv900: "1.0.0" } }), { target: "g2" });
   assert.equal(wrongRange.ok, false);
@@ -245,17 +246,17 @@ test("G2 manifest rules require exact zv900 firmware and reject core.link (core.
   assert.equal(wildcard.ok, true, JSON.stringify(wildcard.issues));
   assert.deepEqual(ruleIds(wildcard), ["g2.range-unverified"]);
   assert.equal(wildcard.summary.warnings, 1);
-  assert.match(wildcard.issues[0].message, /exact firmware 1\.12\.0 \(build 10\.00\.81\.84\)/);
+  assert.match(wildcard.issues[0].message, /verified Goggles 2 firmware versions are 1\.12\.0 \|\| 1\.15\.0/);
 
   const range = checkManifest(baseManifest({ platforms: { zv900: ">=1.12.0" } }), { target: "g2" });
   assert.equal(range.ok, true, JSON.stringify(range.issues));
   assert.deepEqual(ruleIds(range), ["g2.range-unverified"]);
 
-  const hub = checkManifest(baseManifest({ platforms: { zv900: "1.12.0" }, requires: { "core.hub": "^1.0.0" } }), { target: "g2" });
+  const hub = checkManifest(baseManifest({ platforms: { zv900: "1.12.0 || 1.15.0" }, requires: { "core.hub": "^1.0.0" } }), { target: "g2" });
   assert.equal(hub.ok, true, JSON.stringify(hub.issues));
   assert.deepEqual(hub.issues, []);
 
-  const link = checkManifest(baseManifest({ platforms: { zv900: "1.12.0" }, requires: { "core.link": "^1.0.0" } }), { target: "g2" });
+  const link = checkManifest(baseManifest({ platforms: { zv900: "1.12.0 || 1.15.0" }, requires: { "core.link": "^1.0.0" } }), { target: "g2" });
   assert.equal(link.ok, false);
   const linkIssue = byRule(link, "g2.core-unavailable")[0];
   assert.equal(linkIssue.severity, "error");
@@ -340,7 +341,7 @@ test("source rules catch N3 hazards, strip comments and skip tests", () => {
 test("G2 source rules catch data-layout hazards, strip comments and skip tests", () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-compat-g2-"));
   try {
-    writeFileSync(join(dir, "mod.json"), JSON.stringify(baseManifest({ platforms: { zv900: "1.12.0" } })));
+    writeFileSync(join(dir, "mod.json"), JSON.stringify(baseManifest({ platforms: { zv900: "1.12.0 || 1.15.0" } })));
     mkdirSync(join(dir, "test"));
     writeFileSync(join(dir, "main.c"), [
       "#include <fcntl.h>",
@@ -433,7 +434,7 @@ test("G2 source rules catch data-layout hazards, strip comments and skip tests",
 test("G2 byte-table detection stays linear on long whitespace", () => {
   const d = mkdtempSync(join(tmpdir(), "tg-compat-g2-bytes-"));
   try {
-    writeFileSync(join(d, "mod.json"), JSON.stringify(baseManifest({ platforms: { zv900: "1.12.0" } })));
+    writeFileSync(join(d, "mod.json"), JSON.stringify(baseManifest({ platforms: { zv900: "1.12.0 || 1.15.0" } })));
     writeFileSync(join(d, "main.c"), `void f(void) {\n  int offset = 0xb0${" ".repeat(5000)}x;\n  static const unsigned char table[] = {\n    0x00, 0xb0 };\n}\n`);
     const r = checkModDir(d, { target: "g2" });
     assert.equal(byRule(r, "g2.ui-layout").length, 1, JSON.stringify(r.issues));
@@ -544,7 +545,7 @@ test("a checkout's requires is checked for the target; an archive with a per-pla
 });
 
 test("G2 manifest and built release checks catch USB, G3 symbols and preload hazards", async () => {
-  const manifest = baseManifest({ platforms: { zv900: "1.12.0" } });
+  const manifest = baseManifest({ platforms: { zv900: "1.12.0 || 1.15.0" } });
   const risky = preloadElf({ usb: "/dev/usb-ffs/tgv/ep1", g3: "ZV902Resources_GetBackgroundExternalBitmap" });
   const r = checkManifest(manifest, { target: "g2", artifacts: [demoPreload(risky)] });
   assert.equal(r.ok, false);
@@ -603,7 +604,7 @@ test("repo optional mods report the expected N3 and G2 findings", () => {
       assert.equal(byRule(r, "g2.range-unverified").length, 0, rel);
     } else {
       assert.equal(byRule(r, "manifest.platform-missing").length, 0, rel);
-      assert.equal(byRule(r, "g2.range-unverified").length, range.trim() === "1.12.0" ? 0 : 1, rel);
+      assert.equal(byRule(r, "g2.range-unverified").length, ["1.12.0", "1.12.0 || 1.15.0", "1.15.0"].includes(range.trim()) ? 0 : 1, rel);
     }
   }
 });

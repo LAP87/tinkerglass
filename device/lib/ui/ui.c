@@ -36,6 +36,13 @@
 #include "tgc.h"
 #include "ui_internal.h"
 
+/* Goggles 2 (data layout) has the single eagle-ion misc node /dev/ion; G3/N3 use /dev/ion0. */
+#ifdef TG_LAYOUT_DATA
+#define TG_UI_ION_DEV "/dev/ion"
+#else
+#define TG_UI_ION_DEV "/dev/ion0"
+#endif
+
 static volatile sig_atomic_t g_stop;
 static void on_stop(int sig) { (void)sig; g_stop = 1; }
 
@@ -590,7 +597,7 @@ static int hal_load(void) {
     void *ai = dlsym(h, "duss_hal_attach_ion_mem"), *di = dlsym(h, "duss_hal_detach_ion_mem");
     void *ad = dlsym(h, "duss_hal_attach_disp"), *dd = dlsym(h, "duss_hal_detach_disp");
     if (!ai || !di || !ad || !dd) return -1;
-    g_devs[0] = (hal_dev_t){ "/dev/ion0", ai, di, NULL };
+    g_devs[0] = (hal_dev_t){ TG_UI_ION_DEV, ai, di, NULL };
     g_devs[1] = (hal_dev_t){ "/dev/dji_display", ad, dd, NULL };
     g_devs[2] = (hal_dev_t){ NULL, NULL, NULL, NULL };
     if (H.initialize(g_devs) != 0) return -1;
@@ -610,8 +617,8 @@ static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
 static int screen_open(tg_ui *ui) {
     if (hal_load() < 0) { ui_log(ui, 'E', "display HAL not available"); return -1; }
     uint32_t zero = 0;
-    if (H.device_open("/dev/ion0", &zero, &ui->ion) != 0 || H.device_start(ui->ion, &zero) != 0) {
-        ui_log(ui, 'E', "ion0 unavailable");
+    if (H.device_open(TG_UI_ION_DEV, &zero, &ui->ion) != 0 || H.device_start(ui->ion, &zero) != 0) {
+        ui_log(ui, 'E', "ion unavailable (%s)", TG_UI_ION_DEV);
         return -1;
     }
     for (int i = 0; i < UI_FRAMES; i++) {

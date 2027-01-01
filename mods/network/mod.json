@@ -11,7 +11,7 @@
   "links": {
     "source": "https://github.com/tinkerglass-org/tinkerglass/tree/main/mods/network"
   },
-  "platforms": { "zv902": "1.0.1600", "zv900": "1.12.0" },
+  "platforms": { "zv902": "1.0.1600", "zv900": "1.12.0 || 1.15.0" },
   "default": false,
   "maturity": "beta",
   "capabilities": ["the Wi-Fi radio (loads the Wi-Fi driver (sprdwl on Goggles 3, bcmdhd on Goggles 2), runs hostapd or wpa_supplicant, dnsmasq or BusyBox udhcpd and DHCP, and refuses while DJI's own Wi-Fi is on)", "a process of its own that stays while the link is up, and a state file in this mod's run folder"],

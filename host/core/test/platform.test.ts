@@ -216,7 +216,7 @@ test("Goggles 2 (zv900) is a known data-only platform with only its verified bui
   assert.equal(fw.platform, "zv900");
   assert.equal(fw.version, "01.12.0000");
   assert.equal(fw.status, "supported");
-  assert.equal(fw.latest, "01.12.0000");
+  assert.equal(fw.latest, "01.15.0000");
   assert.equal(fw.build, "10.00.81.84");
   assert.equal(fw.installLayout, "data");
   assert.equal(fw.platformSupported, true);
@@ -235,18 +235,24 @@ test("Goggles 2 (zv900) is a known data-only platform with only its verified bui
 
   assert.equal(g2BuildSupported("10.00.81.84"), true);
   assert.equal(g2BuildSupported("10.00.81.84|display"), true);
+  assert.equal(g2BuildSupported("10.00.81.98"), true);
   assert.equal(g2BuildSupported("10.00.81.97"), false);
   assert.equal(g2BuildSupported(null), false);
 
   const verified = g2FirmwareInfoFromBuild("10.00.81.84");
   assert.deepEqual(
     [verified.platform, verified.version, verified.build, verified.status, verified.latest, verified.installLayout, verified.platformSupported, verified.bootStart],
-    ["zv900", "01.12.0000", "10.00.81.84", "supported", "01.12.0000", "data", true, true],
+    ["zv900", "01.12.0000", "10.00.81.84", "supported", "01.15.0000", "data", true, true],
+  );
+  const current = g2FirmwareInfoFromBuild("10.00.81.98");
+  assert.deepEqual(
+    [current.platform, current.version, current.build, current.status, current.latest, current.installLayout, current.platformSupported, current.bootStart],
+    ["zv900", "01.15.0000", "10.00.81.98", "supported", "01.15.0000", "data", true, true],
   );
   const other = g2FirmwareInfoFromBuild("10.00.81.97");
   assert.deepEqual(
     [other.platform, other.version, other.build, other.status, other.latest, other.installLayout, other.platformSupported, other.bootStart],
-    ["zv900", "01.14.0000", "10.00.81.97", "untested", "01.12.0000", "data", false, false],
+    ["zv900", "01.14.0000", "10.00.81.97", "untested", "01.15.0000", "data", false, false],
   );
   const unknown = g2FirmwareInfoFromBuild("10.00.99.99");
   assert.equal(unknown.version, null);
@@ -258,6 +264,7 @@ test("Goggles 2 (zv900) is a known data-only platform with only its verified bui
 
   assert.equal(g2Root.platform, "zv900");
   assert.equal(g2Root.selinux.builds["10.00.81.84"].address, "0x12c85b4");
+  assert.equal(g2Root.selinux.builds["10.00.81.98"].address, "0x12c85b4");
   assert.equal(versionRoot(fw), "/data/tinkerglass");
   assert.equal(tgdPath(fw), "/data/tinkerglass/current/bin/tgd");
   assert.equal(versionRoot(firmwareInfo("01.00.1600", "zv902")), "/vendor/tinkerglass");

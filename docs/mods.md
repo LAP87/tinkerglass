@@ -527,7 +527,7 @@ or NDK. The default target is N3.
   tinkerglass USB mode is unavailable. A schema 3 mod installs there only when `platforms` lists
   `zv300` with a range covering the firmware, and its code must respect those constraints (paths
   through `h->path()` or the TG_* variables, so it works on both layouts).
-- **Goggles 2** (`zv900`, firmware `01.12.0000`, build `10.00.81.84`): a data-only layout: versions
+- **Goggles 2** (`zv900`, firmware `01.12.0000` build `10.00.81.84` and firmware `01.15.0000` build `10.00.81.98`): a data-only layout: versions
   live under `/data/tinkerglass/v<ver>-<id>` with `/data/tinkerglass/current`, there are no `/vendor`
   writes or remounts and no `boot.rc`; permanent installs only, and the tinkerglass USB mode is
   unavailable. The runtime owns the build-gated SELinux switch, the `/cache/upgrade_test` boot hook,
@@ -670,8 +670,9 @@ it there, and keep `zv900` at the exact verified firmware version.
   Platform matching uses the connected device's platform, detected from the DUML handshake `id=` or the
   Android `ro.product.device`/`ro.product.name` properties; offline previews and hosts without a device fall
   back to the build target (`TG_PLATFORM`, default `contract/device.json`'s `platform`).
-  Goggles 2 (`zv900`) is supported only on the verified build `10.00.81.84` (firmware `01.12.0000`);
-  other G2 builds are recognized and refused read-only before any device change. On G2 a schema 3
+  Goggles 2 (`zv900`) is supported only on the verified builds `10.00.81.84` (firmware `01.12.0000`)
+  and `10.00.81.98` (firmware `01.15.0000`); other G2 builds are recognized and refused read-only
+  before any device change. On G2 a schema 3
   mod installs only when `platforms` includes `zv900` with a matching range (and defaults leave out
   mods without it). Schema 2 retains its optional `firmware` array and warning-only behavior.
 - `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown

@@ -35,9 +35,17 @@ test("connected detects Goggles 2 and records its verified or read-only firmware
   assert.deepEqual(
     [verified.firmware?.platform, verified.firmware?.version, verified.firmware?.build, verified.firmware?.status,
       verified.firmware?.latest, verified.firmware?.installLayout, verified.firmware?.platformSupported, verified.firmware?.bootStart],
-    ["zv900", "01.12.0000", "10.00.81.84", "supported", "01.12.0000", "data", true, true],
+    ["zv900", "01.12.0000", "10.00.81.84", "supported", "01.15.0000", "data", true, true],
   );
   assert.match(verified.firmware?.bootStartNote ?? "", /data-only runtime under \/data\/tinkerglass.*boot start is armed/);
+
+  const current = propsDevice({ "ro.product.device": "e3t_zv900", "ro.dji.build.version": "10.00.81.98" });
+  await connected(current);
+  assert.deepEqual(
+    [current.firmware?.platform, current.firmware?.version, current.firmware?.build, current.firmware?.status,
+      current.firmware?.latest, current.firmware?.installLayout, current.firmware?.platformSupported, current.firmware?.bootStart],
+    ["zv900", "01.15.0000", "10.00.81.98", "supported", "01.15.0000", "data", true, true],
+  );
   assert.deepEqual(verified.commands, ["getprop ro.product.device", "getprop ro.dji.build.version"]);
   assert.ok(!verified.commands.some((c) => /devmem|\/vendor|\/cache|runcon/.test(c)), "connection detection writes nothing");
 

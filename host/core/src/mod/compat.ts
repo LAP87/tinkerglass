@@ -57,6 +57,9 @@ const N3_FLAT_DATA_CURRENT = N3_FLAT?.data_current ?? device.paths.data_current;
 const G2_PLATFORM = "zv900";
 const G2_VERIFIED_FIRMWARE = platforms[G2_PLATFORM]?.latest ?? "";
 const G2_VERIFIED_BUILD = G2_VERIFIED_FIRMWARE ? platformFirmwareBuild(G2_PLATFORM, G2_VERIFIED_FIRMWARE) : undefined;
+const G2_VERIFIED_FIRMWARES = Object.entries(platforms[G2_PLATFORM]?.firmware ?? {})
+  .filter(([, e]) => !!e && typeof e === "object" && (e as { status?: string }).status === "supported")
+  .map(([v]) => firmwareSemver(v));
 
 function n3Contract(): { platform: string; flat: FlatInstallConfig } {
   if (!N3_PLATFORM || !N3_FLAT)
@@ -753,7 +756,7 @@ const RULES: CompatRule[] = [
   {
     id: "g2.range-unverified",
     title: "Goggles 2 firmware range not exact",
-    description: `Only verified firmware ${G2_VERIFIED_FIRMWARE}${G2_VERIFIED_BUILD ? ` (build ${G2_VERIFIED_BUILD})` : ""} is the Goggles 2 compatibility profile's exact firmware; platforms.${G2_PLATFORM} must be the exact version ${firmwareSemver(G2_VERIFIED_FIRMWARE)}, not a wildcard or range.`,
+    description: `Goggles 2 has verified data-only runtime builds ${G2_VERIFIED_FIRMWARES.join(", ")}; platforms.${G2_PLATFORM} must name only those exact versions (for example ${JSON.stringify(G2_VERIFIED_FIRMWARES.join(" || "))}), not a wildcard or open range.`,
     severity: "warning",
     targets: ["g2"],
     check(ctx) {
@@ -761,11 +764,12 @@ const RULES: CompatRule[] = [
       if (m.schema !== 3 || !Object.hasOwn(m.platforms, ctx.profile.platform)) return [];
       const range = m.platforms[ctx.profile.platform].trim();
       const exact = firmwareSemver(ctx.profile.firmware);
-      if (range === exact) return [];
-      const build = platformFirmwareBuild(ctx.profile.platform, ctx.profile.firmware);
-      return [issue("g2.range-unverified", "warning", `platforms.${ctx.profile.platform} is ${JSON.stringify(range)}, but only the exact firmware ${exact}${build ? ` (build ${build})` : ""} is a verified Goggles 2 build`, {
+      const tokens = range.split("||").map((t) => t.trim());
+      if (tokens.length > 0 && tokens.every((t) => G2_VERIFIED_FIRMWARES.includes(t))) return [];
+      const verified = G2_VERIFIED_FIRMWARES.join(" || ");
+      return [issue("g2.range-unverified", "warning", `platforms.${ctx.profile.platform} is ${JSON.stringify(range)}, but the verified Goggles 2 firmware versions are ${verified || exact}`, {
         file: "mod.json",
-        hint: `use "platforms": { "${ctx.profile.platform}": "${exact}" } until another Goggles 2 build is verified`,
+        hint: `use "platforms": { "${ctx.profile.platform}": "${verified || exact}" }`,
       })];
     },
   },
